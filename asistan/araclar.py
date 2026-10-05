@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import urllib.parse
 from dataclasses import dataclass
@@ -20,7 +21,7 @@ from typing import Callable
 
 import requests
 
-from asistan import bellek
+from asistan import ayarlar, bellek
 
 CIKTI_SINIRI = 8000            # modele dönen araç çıktısı karakter sınırı (bağlamı korumak için)
 KOMUT_ZAMAN_ASIMI = 120
@@ -120,35 +121,22 @@ class _MetinCikarici(HTMLParser):
             self.parcalar.append(data)
 
 
-def sayfa_oku(adres: str) -> dict:
-    if not adres.startswith(("http://", "https://")):
-        return {"hata": "Adres http:// ya da https:// ile başlamalı."}
-    r = requests.get(adres, headers=TARAYICI, timeout=20)
-    r.raise_for_status()
-    tur = r.headers.get("content-type", "")
-    if "pdf" in tur:
-        return {"adres": adres, "metin": _kisalt(_pdf_metni(io.BytesIO(r.content)))}
-    if "html" not in tur and "text" not in tur:
-        return {"hata": f"Bu içerik türü okunamıyor: {tur}"}
-    c = _MetinCikarici()
-    c.feed(r.text)
-    metin = re.sub(r"\n\s*\n+", "\n\n", re.sub(r"[ \t\r\f\v]+", " ", "".join(c.parcalar))).strip()
-    return {"adres": r.url, "baslik": c.baslik.strip(), "metin": _kisalt(metin, SAYFA_SINIRI)}
+from asistan.akademik import makale_ara      # noqa: E402  (araç fonksiyonları)
+from asistan.piyasa import altin_doviz       # noqa: E402
+from asistan.web import pdf_metni, sayfa_oku  # noqa: E402
 
-
-def _pdf_metni(kaynak) -> str:
-    from pypdf import PdfReader
-    sayfalar = PdfReader(kaynak).pages
-    return "\n\n".join(f"[Sayfa {i + 1}]\n{s.extract_text() or ''}" for i, s in enumerate(sayfalar[:60]))
+PYTHON_ZAMAN_ASIMI = 120
+PDF_BOLUM = 6000   # PDF'den bir okumada dönen karakter
 
 
 # ——— dosya ve bilgisayar ———
 class Araclar:
     """Çalışma klasörüne bağlı araçları üretir. Göreli yollar çalışma klasörüne göre çözülür."""
 
-    def __init__(self, calisma_klasoru: str, internet: bool, gorsel: bool):
+    def __init__(self, calisma_klasoru: str, internet: bool, gorsel: bool, ekli: set[str] | None = None):
         self.kok = Path(calisma_klasoru).expanduser().resolve() if calisma_klasoru else Path.home()
         self.internet, self.gorsel = internet, gorsel
+        self.ekli = {str(Path(p).resolve()).lower() for p in (ekli or set())}   # kullanıcının eklediği dosyalar: onaysız okunur
 
     def _yol(self, yol: str) -> Path:
         p = Path(os.path.expandvars(yol or ".")).expanduser()
@@ -187,18 +175,25 @@ class Araclar:
         gez(kok, 1)
         return {"klasor": str(kok), "ogeler": "\n".join(satirlar) or "(boş)"}
 
-    def dosya_oku(self, yol: str, baslangic: int = 1, satir: int = 400) -> dict:
+    def dosya_oku(self, yol: str, baslangic: int = 1, satir: int = 400, sayfalar: str = "") -> dict:
         p = self._yol(yol)
         if not p.is_file():
             return {"hata": f"Dosya yok: {p}"}
         if p.suffix.lower() == ".pdf":
-            return {"dosya": str(p), "metin": _kisalt(_pdf_metni(str(p)))}
+            metin, toplam = pdf_metni(str(p), sayfalar or "1-6")
+            cevap = {"dosya": str(p), "toplam_sayfa": toplam, "okunan": sayfalar or f"1-{min(6, toplam)}",
+                     "metin": _kisalt(metin, PDF_BOLUM)}
+            if not sayfalar and toplam > 6:
+                cevap["devam"] = f"Devamı için sayfalar='7-12' gibi aralık ver ya da pdf_ara ile ara (toplam {toplam} sayfa)."
+            if len(metin.strip()) < 50 * max(1, min(6, toplam)):
+                cevap["uyari"] = "PDF'den çok az metin çıktı: taranmış (resim) PDF olabilir."
+            return cevap
         if p.stat().st_size > 20_000_000:
             return {"hata": "Dosya çok büyük (20 MB üstü)."}
         ham = p.read_bytes()
         if b"\x00" in ham[:4000]:
             return {"hata": "İkili (metin olmayan) dosya; okunamaz."}
-        satirlar = ham.decode("utf-8", errors="replace").splitlines()
+        satirlar = _coz(ham).splitlines()
         b = max(1, int(baslangic))
         secili = satirlar[b - 1:b - 1 + int(satir)]
         return {"dosya": str(p), "toplam_satir": len(satirlar), "gosterilen": f"{b}-{b + len(secili) - 1}",
@@ -235,6 +230,60 @@ class Araclar:
             if len(eslesen) >= 80:
                 break
         return {"klasor": str(kok), "dosya_adi_eslesen": ad_eslesen[:50], "icerik_eslesen": eslesen}
+
+    def pdf_ara(self, yol: str, aranan: str) -> dict:
+        """PDF'in bütün sayfalarında arar; eşleşen sayfa ve çevresindeki metni döndürür."""
+        p = self._yol(yol)
+        if not p.is_file() or p.suffix.lower() != ".pdf":
+            return {"hata": f"PDF yok: {p}"}
+        from pypdf import PdfReader
+        okuyucu = PdfReader(str(p))
+        try:
+            ifade = re.compile(aranan, re.I)
+        except re.error:
+            ifade = re.compile(re.escape(aranan), re.I)
+        bulunan = []
+        for i, s in enumerate(okuyucu.pages, 1):
+            metin = s.extract_text() or ""
+            for m in ifade.finditer(metin):
+                bas, son = max(0, m.start() - 250), m.end() + 250
+                bulunan.append({"sayfa": i, "metin": re.sub(r"\s+", " ", metin[bas:son])})
+                if len(bulunan) >= 12:
+                    break
+            if len(bulunan) >= 12:
+                break
+        return {"dosya": str(p), "toplam_sayfa": len(okuyucu.pages), "eslesme": bulunan or "bulunamadı"}
+
+    def python_calistir(self, kod: str) -> dict:
+        """Python kodunu ayrı süreçte çalıştırır (çalışma klasöründe; pandas, numpy, scipy, matplotlib, seaborn,
+        statsmodels, scikit-learn, openpyxl kurulu). Oluşan yeni dosyaları da bildirir."""
+        import sys
+        import tempfile
+        aday = [ayarlar.KOK / ".venv" / "Scripts" / "python.exe"]
+        if not ayarlar.DONMUS:
+            aday.insert(0, Path(sys.executable))
+        py = next((str(a) for a in aday if a.exists()), None) or shutil.which("python")
+        if not py:
+            return {"hata": "Python bulunamadı."}
+        once = {x.name for x in self.kok.iterdir()} if self.kok.is_dir() else set()
+        on_ek = "import matplotlib\nmatplotlib.use('Agg')\n"   # pencere açmadan grafik kaydet
+        with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
+            f.write(on_ek + kod)
+            betik = f.name
+        try:
+            r = subprocess.run([py, "-X", "utf8", betik], cwd=self.kok, capture_output=True, timeout=PYTHON_ZAMAN_ASIMI,
+                               encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            return {"hata": f"Kod {PYTHON_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu."}
+        finally:
+            Path(betik).unlink(missing_ok=True)
+        yeni = sorted({x.name for x in self.kok.iterdir()} - once) if self.kok.is_dir() else []
+        cevap = {"cikis_kodu": r.returncode, "cikti": _kisalt((r.stdout or "").strip() or "(çıktı yok)", 5000)}
+        if r.stderr.strip():
+            cevap["hata_cikti"] = _kisalt(r.stderr.strip()[-3000:], 3000)
+        if yeni:
+            cevap["olusan_dosyalar"] = yeni
+        return cevap
 
     # yazma (onaylı)
     def dosya_yaz(self, yol: str, icerik: str) -> dict:
@@ -294,6 +343,8 @@ class Araclar:
 
     # onay özetleri
     def _onay_okuma(self, yol: str = ".", **_) -> str | None:
+        if str(self._yol(yol)).lower() in self.ekli:
+            return None   # kullanıcının sohbete eklediği dosya
         return f"Çalışma klasörü dışındaki şu yolu okumak istiyor:\n{self._yol(yol)}" if self._disarida(yol) else None
 
     def liste(self) -> list[Arac]:
@@ -304,18 +355,38 @@ class Araclar:
                      "sonra önemli sonuçları sayfa_oku ile oku.",
                      _sema(["sorgu"], sorgu=("string", "Arama sorgusu"), adet=("integer", "Sonuç sayısı (1-10, varsayılan 6)")),
                      web_ara),
-                Arac("sayfa_oku", "Bir web sayfasının (ya da PDF'in) metnini getirir.",
-                     _sema(["adres"], adres=("string", "Tam adres, https:// ile")), sayfa_oku),
+                Arac("sayfa_oku", "Web sayfası, PDF ya da JSON adresinin metnini getirir (JavaScript'li siteler de). "
+                     "Uzunsa bölüm bölüm okunur: 'devam' alanı varsa bolum=2, 3... ile devam et.",
+                     _sema(["adres"], adres=("string", "Tam adres, https:// ile"), bolum=("integer", "Bölüm no (varsayılan 1)")),
+                     sayfa_oku),
+                Arac("altin_doviz", "Canlı altın (gram, çeyrek, has, ata...) ve döviz (USD, EUR, GBP...) alış/satış fiyatları "
+                     "(Altınkaynak). Altın ya da kur sorulunca web_ara yerine BUNU kullan.",
+                     _sema([], tur=("string", "altin | doviz | hepsi (varsayılan)"), ara=("string", "Süzgeç, ör. gram, çeyrek, USD")),
+                     altin_doviz),
+                Arac("makale_ara", "Bilimsel makale/literatür araması: başlık, yazar, yıl, dergi, atıf sayısı, özet, DOI. "
+                     "Literatür taraması ve kaynaklı özet için kullan. Sorguyu İngilizce anahtar kelimelerle yaz.",
+                     _sema(["sorgu"], sorgu=("string", "İngilizce anahtar kelimeler"),
+                           kaynak=("string", "otomatik | semantic (genel) | pubmed (tıp/biyoloji) | arxiv (bilgisayar/fizik) | crossref"),
+                           adet=("integer", "Makale sayısı (1-8, varsayılan 5)")),
+                     makale_ara),
             ]
         a += [
             Arac("dosya_listele", "Bir klasördeki dosya ve klasörleri listeler.",
                  _sema([], yol=("string", "Klasör yolu (göreli ya da mutlak; varsayılan çalışma klasörü)"),
                        derinlik=("integer", "Alt klasör derinliği (1-4)")),
                  self.dosya_listele, self._onay_okuma),
-            Arac("dosya_oku", "Bir metin, kod ya da PDF dosyasını satır numaralarıyla okur.",
-                 _sema(["yol"], yol=("string", "Dosya yolu"), baslangic=("integer", "Başlangıç satırı (varsayılan 1)"),
-                       satir=("integer", "Kaç satır (varsayılan 400)")),
+            Arac("dosya_oku", "Metin, kod ya da PDF dosyasını okur. PDF'de varsayılan ilk 6 sayfa; sayfalar='7-12' ile devam et.",
+                 _sema(["yol"], yol=("string", "Dosya yolu"), baslangic=("integer", "Metin dosyasında başlangıç satırı"),
+                       satir=("integer", "Metin dosyasında satır sayısı (varsayılan 400)"),
+                       sayfalar=("string", "PDF sayfa aralığı, ör. '1-6' ya da '9'")),
                  self.dosya_oku, self._onay_okuma),
+            Arac("pdf_ara", "PDF'in bütün sayfalarında kelime/ifade arar; eşleşen sayfaları ve çevre metni verir (uzun PDF'de önce bunu kullan).",
+                 _sema(["yol", "aranan"], yol=("string", "PDF yolu"), aranan=("string", "Aranacak kelime ya da regex")),
+                 self.pdf_ara, self._onay_okuma),
+            Arac("python_calistir", "Python kodu çalıştırır: hesap, veri analizi (pandas, numpy, scipy, statsmodels, scikit-learn), "
+                 "grafik (matplotlib/seaborn, plt.savefig ile kaydet), Excel/CSV okuma, kod deneme. print ile sonucu yazdır.",
+                 _sema(["kod"], kod=("string", "Çalıştırılacak tam Python kodu")),
+                 self.python_calistir, lambda kod, **_: f"Python kodu çalıştırmak istiyor ({self.kok}):\n\n{kod[:2500]}"),
             Arac("dosya_ara", "Klasörde dosya adında ve içeriğinde metin/regex arar.",
                  _sema(["aranan"], aranan=("string", "Aranacak metin ya da regex"), yol=("string", "Klasör (varsayılan çalışma klasörü)"),
                        desen=("string", "Dosya deseni, ör. *.py (varsayılan *)")),
@@ -346,6 +417,16 @@ class Araclar:
             a.append(Arac("ekran_goruntusu", "Ana ekranın görüntüsünü alıp sana gösterir; ekranda ne olduğunu görmek için.",
                           _sema([]), self.ekran_goruntusu))
         return a
+
+
+def _coz(ham: bytes) -> str:
+    """Önce UTF-8 (BOM'lu da), olmazsa Windows-1254 (eski Türkçe Windows dosyaları); ç/ğ/ş bozulmasın."""
+    for kod in ("utf-8-sig", "cp1254"):
+        try:
+            return ham.decode(kod)
+        except UnicodeDecodeError:
+            continue
+    return ham.decode("utf-8", errors="replace")
 
 
 def _boyut(b: int) -> str:

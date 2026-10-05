@@ -68,11 +68,11 @@ def profil(ayar: dict) -> dict:
 
 # 8 GB VRAM + 32 GB RAM için seçilmiş, tamamı yerelde çalışan modeller (Ollama etiketleri, Ekim 2026).
 ONERILEN_MODELLER = [
-    {"ad": "qwen3.5:9b", "not": "Varsayılan. Tamamen ekran kartında, hızlı; araç + düşünme + görsel", "boyut": "~6 GB"},
-    {"ad": "gpt-oss:20b", "not": "Daha güçlü akıl yürütme; MoE, bir kısmı RAM'e taşar ama akıcı", "boyut": "~13 GB"},
-    {"ad": "gemma4:26b", "not": "Google, MoE (4B etkin); genel kültür ve yazım iyi", "boyut": "~16 GB"},
-    {"ad": "qwen3.5:35b", "not": "En güçlüsü ama ağır; MoE (3B etkin), RAM'i zorlar", "boyut": "~23 GB"},
-    {"ad": "qwen3.5:4b", "not": "Hafif ve çok hızlı; basit işler", "boyut": "~3 GB"},
+    # boyutlar Ollama kayıt defterinden (5 Ekim 2026); 8 GB kartta Windows + diğer uygulamalar ~0,9 GB tutar
+    {"ad": "qwen3.5:9b", "not": "Varsayılan. Çoğu ekran kartında, hızlı; araç + düşünme + görsel", "boyut": "6,6 GB"},
+    {"ad": "gemma4:e4b", "not": "Google Gemma 4; çoğu ekran kartında, hızlı; araç + görsel", "boyut": "6,6 GB"},
+    {"ad": "qwen3.5:4b", "not": "Hafif, tamamen ekran kartında, çok hızlı; basit işler ve zayıf bilgisayarlar", "boyut": "3,3 GB"},
+    {"ad": "gpt-oss:20b", "not": "Güçlü akıl yürütme ama yarısı RAM'de: yavaş, dizüstünü ısıtır; yalnız zor işler", "boyut": "13,8 GB"},
 ]
 
 
