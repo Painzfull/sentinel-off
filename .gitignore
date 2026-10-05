@@ -1,0 +1,14 @@
+# büyük / yeniden üretilebilir
+.venv/
+ollama/
+modeller/
+_internal/
+SENTINEL.exe
+_derleme/
+_derleme.log
+_guncelle.ps1
+__pycache__/
+.pytest_cache/
+*.pyc
+# kişisel veriler (sohbetler, bellek, ayarlar)
+veri/

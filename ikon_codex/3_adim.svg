@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">SENTINEL — Adım</title>
+  <desc id="desc">Kesintisiz yükselen üç basamak, bir isteğin planlanıp adım adım eyleme dönüşmesini anlatır.</desc>
+  <rect width="1024" height="1024" rx="224" fill="#0A0A0C"/>
+  <g fill="#FFDC01"><path d="M 224 632 Q 224 608 248 608 L 344 608 Q 368 608 368 584 L 368 472 Q 368 448 392 448 L 488 448 Q 512 448 512 424 L 512 312 Q 512 288 536 288 L 776 288 Q 800 288 800 312 L 800 392 Q 800 416 776 416 L 680 416 Q 656 416 656 440 L 656 552 Q 656 576 632 576 L 536 576 Q 512 576 512 600 L 512 712 Q 512 736 488 736 L 248 736 Q 224 736 224 712 Z"/></g>
+</svg>

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SENTINEL</title>
+<link rel="icon" href="sentinel.svg">
+<link rel="stylesheet" href="stil.css">
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+</head>
+<body>
+<aside id="yan">
+  <div class="marka">
+    <img src="sentinel.svg" alt="">
+    <div><b>SENTINEL</b><small>Yerel Asistan</small></div>
+  </div>
+  <button id="yeniSohbet" class="yeni"><span>＋</span> Yeni sohbet <kbd>Ctrl N</kbd></button>
+  <div class="yan-baslik">Sohbetler</div>
+  <div id="sohbetListesi"></div>
+  <div class="yan-alt">
+    <button class="yan-dugme" data-panel="bellek"><i>◎</i> Bellek</button>
+    <button class="yan-dugme" data-panel="modeller"><i>⚙</i> Ayarlar ve modeller</button>
+    <div id="durum" class="durum"><span class="isik"></span><span id="durumMetni">Ollama başlatılıyor…</span></div>
+  </div>
+</aside>
+
+<main>
+  <header>
+    <div class="ust-sol">
+      <button class="ikon" id="yanAc" title="Kenar çubuğunu gizle/göster (Ctrl+B)">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>
+      </button>
+      <div class="model-kap">
+        <select id="modelSecici" title="Model"></select>
+      </div>
+    </div>
+    <div class="ust-sag">
+      <button class="klasor" id="klasorSec" title="Dosya araçlarının çalışacağı klasör"><i>▤</i><span id="klasorAdi">Klasör seç</span></button>
+      <button class="ikon" id="oledAc" title="OLED modu (F11): tam ekran, kenarlar gizli, fare gelince görünür">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="ikon" id="sistemAc" title="Sistem kullanımı">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="govde">
+   <div class="kolon">
+    <section id="akis">
+      <div id="bos" class="bos">
+        <img class="bos-simge" src="sentinel.svg" alt="">
+        <h1>SENTINEL</h1>
+        <p class="slogan">Yerel. Özel. Ücretsiz.</p>
+        <p class="alt-slogan" id="bosBilgi">Her şey bu bilgisayarda çalışır; token yok, hesap yok.</p>
+        <div class="oneriler">
+          <button><i>◍</i><span><b>Güncel bilgi</b>Bugün dolar/TL kuru kaç? Kaynağıyla söyle.</span></button>
+          <button><i>▤</i><span><b>Dosyalar</b>Masaüstümdeki dosyaları listele ve neler olduğunu özetle.</span></button>
+          <button><i>⌘</i><span><b>Bilgisayar</b>Bilgisayarımın işlemci, RAM ve disk durumunu göster.</span></button>
+          <button><i>✦</i><span><b>Ajan</b>Python ile 1'den 100'e kadar asal sayıları bulan bir betik yaz, çalıştır ve sonucu söyle.</span></button>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <div class="giris">
+        <textarea id="mesaj" rows="1" placeholder="SENTINEL'e bir şey sor ya da bir iş ver…"></textarea>
+        <div class="giris-alt">
+          <div class="arac-cubugu">
+            <div class="acilir-kap">
+              <button class="secici" data-acilir="modMenu" title="Çalışma biçimi"><span class="isaret" id="modIsaret"></span><span id="modYazi">Sohbet</span><svg class="ok" viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <div class="acilir" id="modMenu">
+                <div class="acilir-baslik">Çalışma biçimi</div>
+                <button class="secenek" data-mod="sohbet"><span class="isaret"></span><span><b>Sohbet</b><small>Araçları gerektikçe kullanır. Hızlı, günlük işler için.</small></span></button>
+                <button class="secenek" data-mod="ajan"><span class="isaret ajan"></span><span><b>Ajan</b><small>Önce plan yapar, araçlarla uygular, sonra kendi cevabını denetler ve eksikse düzeltir.</small></span></button>
+                <button class="secenek" data-mod="coklu"><span class="isaret coklu"></span><span><b>Çoklu ajan</b><small>Yönetici görevi böler; Araştırmacı bilgi toplar, Uygulayıcı dosya/komut işini yapar, Yönetici birleştirir, Denetçi kontrol eder.</small></span></button>
+              </div>
+            </div>
+            <div class="acilir-kap">
+              <button class="secici" data-acilir="profilMenu" title="Güç profili"><span class="profil-cubuk" id="profilCubuk"><i></i><i></i><i></i><i></i></span><span id="profilYazi">Orta</span><svg class="ok" viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <div class="acilir" id="profilMenu">
+                <div class="acilir-baslik">Güç profili</div>
+                <div id="profilSecenekleri"></div>
+              </div>
+            </div>
+            <div class="acilir-kap">
+              <button class="secici" data-acilir="aracMenu" title="Araçlar ve izinler"><span class="arac-simge">⌘</span><span id="aracYazi">Araçlar</span><svg class="ok" viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <div class="acilir genis" id="aracMenu">
+                <div class="acilir-baslik">Araçlar ve izinler</div>
+                <label class="anahtar-satir"><span><b>Araçlar</b><small>Dosya, komut, ekran görüntüsü, bellek</small></span><input type="checkbox" class="anahtar-kutu yesil" id="tAraclar"></label>
+                <label class="anahtar-satir"><span><b>İnternet</b><small>Web araması ve sayfa okuma; kapalıyken tamamen çevrimdışı</small></span><input type="checkbox" class="anahtar-kutu yesil" id="tInternet"></label>
+                <label class="anahtar-satir"><span><b>Uzun süreli bellek</b><small>Sohbetler arası hatırlama</small></span><input type="checkbox" class="anahtar-kutu yesil" id="tBellek"></label>
+                <label class="anahtar-satir"><span><b>Otomatik onay</b><small>Dosya yazma ve komutları sormadan yap (riskli)</small></span><input type="checkbox" class="anahtar-kutu" id="tOtomatik"></label>
+                <button class="secenek klasor-secenek" id="klasorSec2"><span class="arac-simge">▤</span><span><b>Çalışma klasörü</b><small id="klasorTam">Seçilmedi (kullanıcı klasörü)</small></span></button>
+              </div>
+            </div>
+          </div>
+          <button id="gonder" class="gonder" title="Gönder (Enter)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="ipucu">Enter gönderir · Shift+Enter yeni satır · Yerel model hata yapabilir; önemli bilgileri doğrula.</div>
+    </footer>
+   </div>
+
+    <aside id="sistem" class="sistem">
+     <div class="sistem-ic">
+      <div class="sistem-ust"><b>Sistem</b><button class="ikon kucuk" id="sistemKapat" title="Kapat">✕</button></div>
+      <div class="olcer-ikili">
+        <div class="olcer" id="oCpu"><svg viewBox="0 0 100 100"><circle class="iz" cx="50" cy="50" r="42"/><circle class="dolu" cx="50" cy="50" r="42"/></svg><div><b>–</b><small>CPU</small></div></div>
+        <div class="olcer" id="oGpu"><svg viewBox="0 0 100 100"><circle class="iz" cx="50" cy="50" r="42"/><circle class="dolu" cx="50" cy="50" r="42"/></svg><div><b>–</b><small>GPU</small></div></div>
+      </div>
+      <canvas id="grafik" width="560" height="140"></canvas>
+      <div class="lejant"><span class="l-cpu">CPU</span><span class="l-gpu">GPU</span><span class="l-vram">VRAM</span></div>
+      <div class="cubuk-satir"><span>RAM</span><div class="ince"><div id="bRam"></div></div><em id="tRam">–</em></div>
+      <div class="cubuk-satir"><span>VRAM</span><div class="ince ikili"><div id="bVramModel" title="Model"></div><div id="bVram" title="Diğer uygulamalar"></div></div><em id="tVram">–</em></div>
+      <div class="cubuk-satir model-satir"><span>Model</span><div class="ince ikili"><div id="bModelGpu" title="Ekran kartında"></div><div id="bModelRam" title="RAM'de"></div></div><em id="tModel">–</em></div>
+      <div class="vram-lejant"><span class="l-model">model</span><span class="l-diger">diğer uygulamalar</span><span class="l-ram">model RAM'de</span></div>
+      <div class="sistem-baslik">Sıcaklık</div>
+      <div class="sicakliklar">
+        <div class="sicaklik" id="sGpu"><small>Ekran kartı</small><b>–</b><div class="ince"><div></div></div></div>
+        <div class="sicaklik" id="sCpu"><small>İşlemci</small><b>–</b><div class="ince"><div></div></div></div>
+      </div>
+      <div class="kucuk-kartlar">
+        <div><small>GPU gücü</small><b id="tGuc">–</b></div>
+        <div><small>Son hız</small><b id="tHiz">–</b></div>
+      </div>
+      <div class="sistem-baslik">Bellekteki model</div>
+      <div id="yukluModel" class="yuklu-model">Model yüklü değil (ilk mesajda yüklenir).</div>
+      <button id="bosalt" class="dugme hayalet kucuk tam" title="Modeli ekran kartı ve RAM'den hemen çıkar">VRAM'i boşalt</button>
+      <div class="sistem-baslik">Ekran kartı</div>
+      <div id="gpuAdi" class="soluk-metin">–</div>
+      <div class="sistem-baslik izin-baslik gizli">Hep izinli araçlar</div>
+      <div id="izinliler" class="izinliler"></div>
+     </div>
+    </aside>
+  </div>
+</main>
+
+<div id="perde" class="perde gizli">
+  <div class="pencere">
+    <nav class="sekmeler">
+      <button data-sekme="modeller">Modeller</button>
+      <button data-sekme="genel">Genel</button>
+      <button data-sekme="bellek">Bellek</button>
+      <span class="bosluk"></span>
+      <button id="kapat" class="ikon kucuk" title="Kapat (Esc)">✕</button>
+    </nav>
+
+    <div class="sekme" id="s-modeller">
+      <h3>Yüklü</h3>
+      <div id="yukluModeller" class="liste"></div>
+      <h3>Önerilen · RTX 5070 8 GB + 32 GB RAM</h3>
+      <div id="onerilenModeller" class="liste"></div>
+      <h3>Başka model</h3>
+      <div class="satir">
+        <input id="ozelModel" placeholder="ör. qwen3:14b (ollama.com/library'deki ad)">
+        <button id="ozelIndir" class="dugme">İndir</button>
+      </div>
+      <div id="indirme" class="indirme gizli">
+        <div class="indirme-ust"><span id="indirmeMetni"></span><button id="indirmeIptal" class="dugme hayalet kucuk">İptal</button></div>
+        <div class="ince"><div id="indirmeCubuk"></div></div>
+      </div>
+    </div>
+
+    <div class="sekme" id="s-genel">
+      <h3>Güç profilleri (üst çubuktan seçilir)</h3>
+      <div id="profilTablosu" class="liste"></div>
+      <h3>Bellek</h3>
+      <label class="ayar">
+        <span><b>Kısa süreli bellek</b><small>Modelin sohbette geriye doğru hatırladığı mesaj sayısı. Az olması daha hızlı ve az VRAM; çok olması daha tutarlı.</small></span>
+        <select id="aKisa"><option value="1">Yalnız son mesaj</option><option value="5">Son 5 mesaj</option><option value="20">Son 20 mesaj</option><option value="0">Tümü (bağlama sığdığı kadar)</option></select>
+      </label>
+      <label class="ayar">
+        <span><b>Uzun süreli bellek</b><small>Sohbetler arası hatırlama (Bellek sekmesindeki kayıtlar). Üst çubuktaki ◎ düğmesiyle aynı.</small></span>
+        <input type="checkbox" id="aUzun" class="anahtar-kutu yesil">
+      </label>
+      <label class="ayar">
+        <span><b>Bağlam belleği sıkıştırması (KV önbelleği)</b><small>Modelin sohbeti tuttuğu bellek. Bu bilgisayarda 8192 bağlamla ölçüldü: 8 bit → model 5,83 GB, %88'i ekran kartında, 38 token/sn · 4 bit → 5,16 GB, tamamı ekran kartında, 42 token/sn. 4 bit uzun sohbet ve araç çağrılarında kaliteyi biraz düşürebilir. Değişince Ollama birkaç saniyede yeniden başlar.</small></span>
+        <select id="aKv"><option value="q8_0">8 bit (önerilen)</option><option value="q4_0">4 bit (az VRAM, hızlı)</option><option value="f16">16 bit (en yüksek kalite, çok VRAM)</option></select>
+      </label>
+      <label class="ayar">
+        <span><b>Otomatik VRAM optimizasyonu</b><small>Model ekran kartına tam sığmazsa (bir kısmı RAM'e taşarsa yavaşlar) SENTINEL bağlamı kendiliğinden kademeli düşürür ve modeli tamamen karta yerleştirir. Profil değişince yeniden dener.</small></span>
+        <input type="checkbox" id="aVram" class="anahtar-kutu yesil">
+      </label>
+      <label class="ayar">
+        <span><b>Ekran kartı kullanımı</b><small>Otomatik: Ollama sığdığı kadarını karta koyar. Tamamı ekran kartında: en hızlı, sığmazsa hata verir. Yalnız işlemci: VRAM boş kalır (oyun vb. için), çok yavaş.</small></span>
+        <select id="aGpu"><option value="otomatik">Otomatik</option><option value="gpu">Tamamı ekran kartında</option><option value="cpu">Yalnız işlemci</option></select>
+      </label>
+      <label class="ayar">
+        <span><b>Model bellekte kalma süresi</b><small>Cevaptan sonra model VRAM'de ne kadar beklesin. Uzun: sonraki mesaj anında başlar. Hemen boşalt: VRAM her seferinde serbest kalır, her mesajda birkaç saniye yükleme olur.</small></span>
+        <select id="aTutma"><option value="0">Hemen boşalt</option><option value="5m">5 dakika</option><option value="30m">30 dakika</option><option value="-1">Sürekli</option></select>
+      </label>
+      <h3>Genel</h3>
+      <h3>OLED koruması</h3>
+      <label class="ayar">
+        <span><b>OLED koruması</b><small>Sabit öğelerin ekranda iz bırakmasını (burn-in) önler: arayüz dakikada bir ±2 px kayar, 1 dk boşta kalınca kenar çubuğu, üst çubuk ve yazı kutusu yavaşça kararır, sabit metin ve sarı vurgular biraz kısılır.</small></span>
+        <input type="checkbox" id="aOled" class="anahtar-kutu yesil">
+      </label>
+      <label class="ayar">
+        <span><b>Ekran koruyucu</b><small>Boşta kalınca ekranı tamamen karartır; soluk işaret ve saat birkaç saniyede bir yer değiştirir. Fare ya da klavye ile çıkılır. Cevap üretilirken açılmaz.</small></span>
+        <select id="aKoruyucu"><option value="0">Kapalı</option><option value="2">2 dakika</option><option value="5">5 dakika</option><option value="10">10 dakika</option></select>
+      </label>
+      <label class="ayar">
+        <span><b>OLED modu</b><small>Tam ekran; kenar çubuğu, üst çubuk, yazı kutusu ve sistem paneli gizlenir, fare hareket edince kayarak gelir, 2,5 sn sonra yeniden gizlenir. Kısayol: F11 ya da üst çubuktaki ◐ düğmesi.</small></span>
+        <input type="checkbox" id="aOledMod" class="anahtar-kutu yesil">
+      </label>
+      <h3>Görünüm</h3>
+      <label class="ayar">
+        <span><b>Arayüz ölçeği</b><small>Otomatik: pencere boyutuna göre büyür/küçülür. Kısayollar: Ctrl + / Ctrl − / Ctrl 0.</small></span>
+        <select id="aOlcek"><option value="0">Otomatik</option><option value="0.8">%80</option><option value="0.9">%90</option><option value="1">%100</option><option value="1.1">%110</option><option value="1.25">%125</option><option value="1.4">%140</option><option value="1.6">%160</option></select>
+      </label>
+      <label class="ayar">
+        <span><b>Otomatik onay</b><small>Dosya yazma, komut çalıştırma ve açma işlemlerini sormadan yapar. Üst çubuktaki ⚡ düğmesiyle aynı. <em>Riskli:</em> yanlış bir komut dosyaları silebilir.</small></span>
+        <input type="checkbox" id="aOtomatik" class="anahtar-kutu">
+      </label>
+      <label class="ayar">
+        <span><b>"Hep izin ver" listesini sıfırla</b><small>Onay kartlarında "Bu araca hep izin ver" dediğin araçlar uygulama kapanana kadar sorulmaz.</small></span>
+        <button type="button" id="izinSifirla" class="dugme hayalet kucuk">Sıfırla</button>
+      </label>
+      <label class="ayar">
+        <span><b>Ollama adresi</b><small>Uygulamanın kendi Ollama'sı (bu klasördeki ollama/). Değiştirmen gerekmez.</small></span>
+        <input id="aAdres" class="kisa">
+      </label>
+    </div>
+
+    <div class="sekme" id="s-bellek">
+      <p class="aciklama">SENTINEL bunları her sohbette hatırlar. Sohbette "şunu hatırla" diyerek de ekleyebilirsin.</p>
+      <div id="bellekListesi" class="liste"></div>
+      <div class="satir">
+        <input id="bellekYeni" placeholder="ör. Cevapları kısa ve maddeli isterim.">
+        <button id="bellekEkle" class="dugme">Ekle</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="koruyucu" class="koruyucu" aria-hidden="true">
+  <div class="koruyucu-isaret"><img src="sentinel.svg" alt=""><b id="koruyucuSaat"></b><small>SENTINEL · dokun ya da bir tuşa bas</small></div>
+</div>
+
+<script src="uygulama.js"></script>
+</body>
+</html>

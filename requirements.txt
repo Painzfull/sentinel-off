@@ -1,0 +1,7 @@
+# Yerel Asistan (Python 3.12)
+pywebview==6.2.1
+requests==2.34.2
+ddgs==9.16.0
+pypdf==6.19.0
+pillow==12.3.0
+pytest==9.1.1

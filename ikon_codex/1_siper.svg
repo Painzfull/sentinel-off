@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">SENTINEL — Siper</title>
+  <desc id="desc">Tek parça bir siper, bilgisayarınızda kalan zekâyı koruyucu bir çatı altında toplar.</desc>
+  <rect width="1024" height="1024" rx="224" fill="#0A0A0C"/>
+  <g fill="#FFDC01"><path d="M 232 688 Q 208 688 218.73 666.53 L 373.27 357.47 Q 384 336 408 336 L 616 336 Q 640 336 650.73 357.47 L 805.27 666.53 Q 816 688 792 688 L 672 688 Q 648 688 637.27 666.53 L 562.73 517.47 Q 552 496 528 496 L 496 496 Q 472 496 461.27 517.47 L 386.73 666.53 Q 376 688 352 688 Z"/></g>
+</svg>

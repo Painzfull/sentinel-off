@@ -1,0 +1,919 @@
+"use strict";
+// SENTINEL arayüzü. Python'a: api.<metot>() (Promise). Python'dan: window.olaylar([...]).
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const el = (etiket, sinif, metin) => {
+  const e = document.createElement(etiket);
+  if (sinif) e.className = sinif;
+  if (metin != null) e.textContent = metin;
+  return e;
+};
+let api = null;
+let ayar = {};
+let onerilen = [];
+let yukluAdlar = [];
+let sonModeller = [];
+let calisiyor = false;
+let aktifSohbet = null;
+let sonHiz = null;
+let profiller = {};
+
+const ARAC = {
+  web_ara: ["◍", "Web araması", (a) => a.sorgu],
+  sayfa_oku: ["◍", "Sayfa okuma", (a) => a.adres],
+  dosya_listele: ["▤", "Klasör", (a) => a.yol || "."],
+  dosya_oku: ["▤", "Dosya okuma", (a) => a.yol],
+  dosya_ara: ["▤", "Dosyalarda arama", (a) => `${a.aranan}  ${a.yol || ""}`],
+  dosya_yaz: ["✎", "Dosya yazma", (a) => a.yol],
+  dosya_duzenle: ["✎", "Dosya düzenleme", (a) => a.yol],
+  komut_calistir: ["⌘", "Komut", (a) => a.komut],
+  ac: ["↗", "Açma", (a) => a.hedef],
+  ekran_goruntusu: ["▣", "Ekran görüntüsü", () => ""],
+  bellek_kaydet: ["◎", "Belleğe kaydet", (a) => a.bilgi],
+  bellek_sil: ["◎", "Bellekten sil", (a) => `#${a.no}`],
+};
+
+// ——— markdown ———
+marked.setOptions({ gfm: true, breaks: true });
+function md(metin) {
+  const kap = el("div", "md");
+  kap.innerHTML = DOMPurify.sanitize(marked.parse(metin || ""), { FORBID_TAGS: ["style", "form", "input", "img"] });
+  kap.querySelectorAll("pre").forEach((pre) => {
+    const b = el("button", "kopyala", "Kopyala");
+    b.onclick = () => { navigator.clipboard.writeText(pre.querySelector("code")?.innerText || pre.innerText); b.textContent = "Kopyalandı ✓"; };
+    pre.appendChild(b);
+  });
+  return kap;
+}
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[href]");
+  if (a) { e.preventDefault(); if (/^https?:/.test(a.href)) api.disari_ac(a.href); }
+});
+
+// ——— akış ———
+const akis = $("#akis");
+let tur = null;   // aktif asistan turu
+let asama = null; // aktif plan/denetim kartı
+
+function enAlta(zorla) {
+  if (zorla || akis.scrollHeight - akis.scrollTop - akis.clientHeight < 180) akis.scrollTop = akis.scrollHeight;
+}
+function kullaniciEkle(metin) {
+  $("#bos")?.remove();
+  const t = el("div", "tur kullanici");
+  t.appendChild(el("div", "balon", metin));
+  akis.appendChild(t);
+  tur = null;
+}
+function turAc() {
+  if (tur) return tur;
+  $("#bos")?.remove();
+  const kap = el("div", "tur asistan");
+  akis.appendChild(kap);
+  tur = { kap, metin: "", metinEl: null, dusunce: "", dusunceEl: null, kartlar: {}, bekleyenKartlar: [] };
+  return tur;
+}
+let cizimBekliyor = false;
+function metinCiz() {
+  if (cizimBekliyor) return;
+  cizimBekliyor = true;
+  requestAnimationFrame(() => {
+    cizimBekliyor = false;
+    if (asama?.metinEl) {
+      const yeni = md(asama.metin);
+      asama.metinEl.replaceWith(yeni); asama.metinEl = yeni;
+    }
+    if (tur?.metinEl) {
+      const yeni = md(tur.metin);
+      if (calisiyor) yeni.classList.add("imlec");
+      tur.metinEl.replaceWith(yeni); tur.metinEl = yeni;
+    }
+    enAlta();
+  });
+}
+function icerikEkle(metin) {
+  const t = turAc();
+  if (!t.metinEl) { t.metin = ""; t.metinEl = el("div", "md imlec"); t.kap.appendChild(t.metinEl); }
+  t.metin += metin;
+  metinCiz();
+}
+function dusunceEkle(metin) {
+  const t = turAc();
+  if (!t.dusunceEl) {
+    const d = el("details", "dusunce akiyor");
+    d.appendChild(el("summary", null, "Düşünüyor"));
+    d.appendChild(el("div", "ic"));
+    (asama?.kap || t.kap).appendChild(d);
+    if (asama) asama.kap.insertBefore(d, asama.metinEl);
+    t.dusunceEl = d; t.dusunce = ""; t.dusunceT0 = performance.now();
+  }
+  t.dusunce += metin;
+  t.dusunceEl.querySelector(".ic").textContent = t.dusunce;
+  enAlta();
+}
+function parcalariKapat() {
+  if (!tur) return;
+  if (tur.dusunceEl) {
+    const sn = tur.dusunceT0 ? ((performance.now() - tur.dusunceT0) / 1000).toFixed(1) : null;
+    tur.dusunceEl.classList.remove("akiyor");
+    tur.dusunceEl.querySelector("summary").textContent = sn ? `${sn} saniye düşündü` : "Düşündü";
+  }
+  if (tur.metinEl) tur.metinEl.classList.remove("imlec");
+  tur.metinEl = null; tur.dusunceEl = null;
+}
+
+// ajan modu aşamaları (plan / denetim)
+function asamaAc(tip, metin) {
+  const t = turAc();
+  parcalariKapat();
+  const kap = el("div", "asama " + tip);
+  const ust = el("div", "asama-ust");
+  ust.append(el("span", "etiket", tip === "plan" ? "Plan" : "Denetim"),
+             el("span", null, tip === "plan" ? "Görev adımlara bölünüyor" : "Cevap istekle karşılaştırılıyor"),
+             el("span", "rozet", "…"));
+  const metinEl = el("div", "md");
+  kap.append(ust, metinEl);
+  t.kap.appendChild(kap);
+  asama = { tip, kap, metinEl, metin: metin || "" };
+  if (metin) asamaBitir();
+  enAlta();
+}
+function asamaBitir() {
+  if (!asama) return;
+  parcalariKapat();
+  const rozet = asama.kap.querySelector(".rozet");
+  const ilk = (asama.metin.trim().split("\n")[0] || "").toUpperCase();
+  if (asama.tip === "denetim") {
+    const eksik = ilk.includes("EKSİK") || ilk.includes("EKSIK");
+    rozet.textContent = eksik ? "Eksik bulundu, düzeltiliyor" : "Tamam ✓";
+    rozet.className = "rozet " + (eksik ? "eksik" : "tamam");
+    asama.kap.querySelector(".asama-ust span:nth-child(2)").textContent = eksik ? "Sorun bulundu" : "Cevap istekle uyumlu";
+  } else {
+    const adim = (asama.metin.match(/^\s*\d+[.)]/gm) || []).length;
+    rozet.textContent = adim ? `${adim} adım` : "hazır";
+    asama.kap.querySelector(".asama-ust span:nth-child(2)").textContent = "Uygulanacak plan";
+  }
+  const yeni = md(asama.metin);
+  asama.metinEl.replaceWith(yeni);
+  asama = null;
+}
+
+// ——— çoklu ajan: plan listesi ve ajan şeritleri ———
+const ROL_AD = { arastirmaci: "Araştırmacı", uygulayici: "Uygulayıcı" };
+let disTur = null, aktifSerit = null;
+function cokluPlanCiz(plan) {
+  if (!asama) return;
+  const kap = asama.kap, rozet = kap.querySelector(".rozet");
+  kap.querySelector(".asama-ust span:nth-child(2)").textContent = plan.length ? "Görev uzman ajanlara dağıtıldı" : "Doğrudan cevaplanacak";
+  rozet.textContent = plan.length ? `${plan.length} ajan` : "araç gerekmiyor";
+  const ol = el("ol", "coklu-plan");
+  plan.forEach((g) => { const li = el("li", g.ajan); li.append(el("span", "rol", ROL_AD[g.ajan] || g.ajan), el("span", null, g.gorev)); ol.appendChild(li); });
+  asama.metinEl.replaceWith(ol);
+  parcalariKapat();
+  asama = null;
+}
+function seritAc(no, rol, ad, gorev, rapor) {
+  const t = turAc();
+  parcalariKapat();
+  const s = el("div", `serit ${rol}`);
+  const ust = el("div", "serit-ust");
+  ust.append(el("span", "dur"), el("span", "rol", ad), el("span", "gorev", gorev), el("span", "no", `#${no}`));
+  ust.onclick = () => s.classList.toggle("kapali");
+  const govde = el("div", "serit-govde");
+  s.append(ust, govde);
+  t.kap.appendChild(s);
+  if (rapor != null) { govde.appendChild(md(rapor)); s.classList.add("bitti", "kapali"); return; }
+  // ajanın düşüncesi, araç kartları ve raporu şeridin içine aksın
+  disTur = t; aktifSerit = s;
+  tur = { kap: govde, metin: "", metinEl: null, dusunce: "", dusunceEl: null, kartlar: t.kartlar, bekleyenKartlar: [] };
+  enAlta();
+}
+function seritKapat() {
+  parcalariKapat();
+  const s = aktifSerit;   // sonraki ajan 600 ms dolmadan başlayabilir: kapanacak şeridi sabitle
+  if (s) { s.classList.add("bitti"); setTimeout(() => s.classList.add("kapali"), 600); }
+  if (disTur) tur = disTur;
+  disTur = null;
+  aktifSerit = null;
+}
+
+// araç kartları
+function kartOlustur(id, ad, arg) {
+  const t = turAc();
+  parcalariKapat();
+  const [simge, baslik, ozet] = ARAC[ad] || ["⚙", ad, (a) => JSON.stringify(a)];
+  const k = el("div", "kart");
+  const ust = el("div", "kart-ust");
+  ust.append(el("span", "dur"), el("span", "simge", simge), el("span", "baslik", baslik), el("span", "arg", ozet(arg || {}) || ""), el("span", "sure"));
+  ust.onclick = () => k.classList.toggle("acik");
+  k.append(ust, el("div", "kart-govde"));
+  t.kap.appendChild(k);
+  t.kartlar[id] = k;
+  enAlta();
+  return k;
+}
+function kartBitir(k, basarili, sonuc, gorsel, sure) {
+  k.classList.add(basarili ? "tamam" : "basarisiz");
+  k.querySelector(".onay")?.remove();
+  k.classList.remove("onay-bekliyor");
+  if (sure != null) k.querySelector(".sure").textContent = `${sure} sn`;
+  const g = k.querySelector(".kart-govde");
+  g.innerHTML = "";
+  if (gorsel) { const i = el("img"); i.src = "data:image/jpeg;base64," + gorsel; g.appendChild(i); }
+  let metin = sonuc || "";
+  try { metin = JSON.stringify(JSON.parse(metin), null, 2); } catch (_) {}
+  g.appendChild(el("pre", null, metin));
+  if (!basarili) k.classList.add("acik");
+}
+function onayGoster(id, ad, ozet) {
+  const k = tur?.kartlar[id];
+  if (!k) return;
+  k.classList.add("onay-bekliyor");
+  const o = el("div", "onay");
+  o.appendChild(el("pre", null, ozet));
+  const b = el("div", "butonlar");
+  const evet = el("button", "dugme kucuk", "Onayla");
+  const hep = el("button", "dugme hayalet kucuk", "Bu araca hep izin ver");
+  const hayir = el("button", "dugme tehlike kucuk", "Reddet");
+  const cevap = (kabul, hepsi) => { api.onay_cevap(id, kabul, !!hepsi); o.remove(); k.classList.remove("onay-bekliyor"); };
+  evet.onclick = () => cevap(true);
+  hep.onclick = () => cevap(true, true);
+  hayir.onclick = () => cevap(false);
+  hep.title = `${(ARAC[ad] || [, ad])[1]} uygulama kapanana kadar sorulmadan yapılır`;
+  b.append(evet, hep, el("span", "bosluk"), hayir);
+  o.appendChild(b);
+  k.appendChild(o);
+  enAlta(true);
+  evet.focus();
+}
+
+// ——— Python'dan gelen olaylar ———
+window.olaylar = (liste) => liste.forEach(isle);
+function isle(o) {
+  switch (o.tip) {
+    case "icerik": icerikEkle(o.metin); break;
+    case "dusunce": dusunceEkle(o.metin); break;
+    case "plan_basladi": asamaAc("plan"); break;
+    case "denetim_basladi": asamaAc("denetim"); break;
+    case "plan": case "denetim":
+      if (asama) { asama.metin += o.metin; if (!(asama.tip === "plan" && ayar.mod === "coklu")) metinCiz(); }
+      break;
+    case "plan_bitti": if (o.coklu_plan) cokluPlanCiz(o.coklu_plan); else asamaBitir(); break;
+    case "denetim_bitti": asamaBitir(); break;
+    case "alt_ajan_basladi": seritAc(o.no, o.rol, o.ad, o.gorev); break;
+    case "alt_ajan_bitti": seritKapat(o.no); break;
+    case "adim_sonu": parcalariKapat(); break;
+    case "arac_basladi": kartOlustur(o.id, o.ad, o.argumanlar); break;
+    case "onay": onayGoster(o.id, o.ad, o.ozet); break;
+    case "arac_bitti": { const k = tur?.kartlar[o.id]; if (k) kartBitir(k, o.basarili, o.sonuc, o.gorsel, o.sure_sn); break; }
+    case "bilgi": turAc().kap.appendChild(el("div", "not", o.metin)); break;
+    case "vram": bildirim(o.metin); break;
+    case "hata": parcalariKapat(); turAc().kap.appendChild(el("div", "hata-kutu", o.metin)); calismaBitti(); break;
+    case "bitti": {
+      parcalariKapat();
+      if (o.ozet) {
+        const z = o.ozet;
+        sonHiz = z.hiz;
+        const s = el("div", "istatistik");
+        [z.profil, `${z.sure_sn} sn`, `${z.adim} model çağrısı`, z.arac ? `${z.arac} araç` : null,
+         `${(z.girdi_token + z.cikti_token).toLocaleString("tr")} token`, `${z.hiz} token/sn`].filter(Boolean)
+          .forEach((x) => s.appendChild(el("span", null, x)));
+        s.appendChild(el("span", "ucretsiz", "0 ₺"));
+        turAc().kap.appendChild(s);
+      }
+      calismaBitti();
+      break;
+    }
+    case "sohbetler": aktifSohbet = o.aktif; sohbetleriCiz(o.liste); break;
+    case "indirme": indirmeGuncelle(o); break;
+    case "indirme_bitti": indirmeBitti(o); break;
+  }
+}
+
+// ——— gönderme ———
+const kutu = $("#mesaj");
+const gonderBtn = $("#gonder");
+kutu.addEventListener("input", () => { kutu.style.height = "auto"; kutu.style.height = Math.min(kutu.scrollHeight, 260) + "px"; });
+kutu.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); gonder(); } });
+gonderBtn.onclick = () => (calisiyor ? api.durdur() : gonder());
+function onerileriBagla() {
+  $$(".oneriler button").forEach((b) => (b.onclick = () => { kutu.value = b.querySelector("span").lastChild.textContent; gonder(); }));
+}
+
+async function gonder() {
+  const metin = kutu.value.trim();
+  if (!metin || calisiyor) return;
+  kullaniciEkle(metin);
+  turAc();
+  calisiyor = true;
+  gonderBtn.classList.add("durdur"); gonderBtn.title = "Durdur";
+  kutu.value = ""; kutu.style.height = "auto";
+  enAlta(true);
+  const r = await api.gonder(metin);
+  if (r.hata) { tur.kap.appendChild(el("div", "hata-kutu", r.hata)); calismaBitti(); }
+}
+function calismaBitti() {
+  calisiyor = false;
+  asama = null;
+  if (disTur) { tur = disTur; disTur = null; }
+  tur = null;
+  gonderBtn.classList.remove("durdur"); gonderBtn.title = "Gönder (Enter)";
+  kutu.focus();
+}
+
+// ——— sohbet listesi ———
+function sohbetleriCiz(liste) {
+  const kap = $("#sohbetListesi");
+  kap.innerHTML = "";
+  liste.forEach((s) => {
+    const d = el("div", "sohbet" + (s.id === aktifSohbet ? " aktif" : ""));
+    d.title = s.tarih;
+    d.appendChild(el("span", "ad", s.baslik));
+    const sil = el("button", "sil", "✕");
+    sil.title = "Sil";
+    sil.onclick = async (e) => {
+      e.stopPropagation();
+      if (!confirm(`"${s.baslik}" silinsin mi?`)) return;
+      sohbetleriCiz(await api.sohbet_sil(s.id));
+      if (s.id === aktifSohbet) temizle();
+    };
+    d.appendChild(sil);
+    d.onclick = () => sohbetAc(s.id);
+    kap.appendChild(d);
+  });
+}
+const bosSablon = $("#bos").cloneNode(true);
+function gecis(is) {
+  akis.classList.add("cikis");
+  return new Promise((bitti) => setTimeout(() => { is(); requestAnimationFrame(() => akis.classList.remove("cikis")); bitti(); }, 170));
+}
+function temizle() { return gecis(temizleHemen); }
+function temizleHemen() {
+  akis.innerHTML = "";
+  akis.appendChild(bosSablon.cloneNode(true));
+  onerileriBagla();
+  tur = null;
+  bosBilgisi();
+}
+async function yeniSohbet() {
+  const r = await api.yeni_sohbet();
+  if (r.hata) return;
+  aktifSohbet = r.id;
+  temizle();
+  sohbetleriCiz(await api.sohbet_listesi());
+  kutu.focus();
+}
+$("#yeniSohbet").onclick = yeniSohbet;
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key.toLowerCase() === "n") { e.preventDefault(); yeniSohbet(); } });
+
+async function sohbetAc(id) {
+  const s = await api.sohbet_ac(id);
+  if (s.hata) return;
+  aktifSohbet = s.id;
+  await gecis(() => sohbetiCiz(s));
+  sohbetleriCiz(await api.sohbet_listesi());
+}
+function sohbetiCiz(s) {
+  akis.innerHTML = "";
+  tur = null;
+  for (const m of s.mesajlar) {
+    if (m.role === "user") { if (!m._gizli && !m._arac_gorseli) kullaniciEkle(m.content); continue; }
+    if (m.role === "assistant") {
+      if (m._plan || m._denetim) { asamaAc(m._plan ? "plan" : "denetim", m.content || "-"); continue; }
+      if (m._coklu) { m._coklu.forEach((r, i) => seritAc(i + 1, r.rol, r.ad, r.gorev, r.rapor)); continue; }
+      if (m.content) icerikEkle(m.content);
+      parcalariKapat();
+      (m.tool_calls || []).forEach((c) => {
+        tur.bekleyenKartlar.push(kartOlustur("g" + Math.random().toString(36).slice(2), c.function.name, c.function.arguments));
+      });
+    } else if (m.role === "tool") {
+      const k = tur?.bekleyenKartlar.shift();
+      if (k) kartBitir(k, !m.content.startsWith('{"hata"'), m.content, null, null);
+    }
+  }
+  parcalariKapat();
+  tur = null;
+  akis.scrollTop = akis.scrollHeight;
+}
+
+// ——— üst çubuk ———
+async function ayarla(anahtar, deger) { ayar = await api.ayar_degistir(anahtar, deger); ustCiz(); }
+function ustCiz() {
+  // araçlar menüsü
+  [["#tBellek", "uzun_bellek"], ["#tAraclar", "araclar"], ["#tInternet", "internet"], ["#tOtomatik", "otomatik_onay"]]
+    .forEach(([id, k]) => ($(id).checked = !!ayar[k]));
+  ["#tInternet", "#tOtomatik"].forEach((id) => $(id).closest(".anahtar-satir").classList.toggle("pasif", !ayar.araclar));
+  $("#aOtomatik").checked = !!ayar.otomatik_onay;
+  $("#aUzun").checked = !!ayar.uzun_bellek;
+  const acik = ayar.araclar ? ["araclar", "internet", "uzun_bellek"].filter((k) => ayar[k]).length : (ayar.uzun_bellek ? 1 : 0);
+  const aracDugme = $('[data-acilir="aracMenu"]');
+  $("#aracYazi").textContent = !ayar.araclar ? "Araçsız" : ayar.otomatik_onay ? "⚡ Otomatik" : !ayar.internet ? "Çevrimdışı" : "Araçlar";
+  aracDugme.classList.toggle("riskli", !!(ayar.araclar && ayar.otomatik_onay));
+  aracDugme.title = `Araçlar ve izinler (${acik} açık)`;
+  // mod
+  $("#modYazi").textContent = { ajan: "Ajan", coklu: "Çoklu ajan" }[ayar.mod] || "Sohbet";
+  $("#modIsaret").classList.toggle("ajan", ayar.mod === "ajan");
+  $("#modIsaret").classList.toggle("coklu", ayar.mod === "coklu");
+  $$("#modMenu [data-mod]").forEach((b) => b.classList.toggle("secili", b.dataset.mod === ayar.mod));
+  // profil
+  const p = profiller[ayar.profil];
+  const sira = ["dusuk", "orta", "yuksek", "maks"].indexOf(ayar.profil) + 1;
+  $("#profilYazi").textContent = p ? p.ad : "Orta";
+  $("#profilCubuk").classList.toggle("maks", ayar.profil === "maks");
+  $$("#profilCubuk i").forEach((i, n) => i.classList.toggle("dolu", n < sira));
+  $$("#profilSecenekleri [data-profil]").forEach((b) => b.classList.toggle("secili", b.dataset.profil === ayar.profil));
+  profilTablosuCiz();
+  // klasör
+  const kl = ayar.calisma_klasoru;
+  $("#klasorAdi").textContent = kl ? kl.split(/[\\/]/).filter(Boolean).slice(-2).join("\\") : "Klasör seç";
+  $("#klasorSec").title = kl || "Dosya araçlarının çalışacağı klasör (seçilmezse kullanıcı klasörü)";
+  $("#klasorTam").textContent = kl || "Seçilmedi (kullanıcı klasörü)";
+}
+
+// açılır menüler (giriş kutusundaki seçiciler)
+function menuleriKapat(haric) {
+  $$(".acilir.acik").forEach((m) => { if (m !== haric) { m.classList.remove("acik"); $(`[data-acilir="${m.id}"]`)?.classList.remove("acik"); } });
+}
+$$("[data-acilir]").forEach((b) => (b.onclick = (e) => {
+  e.stopPropagation();
+  const m = $("#" + b.dataset.acilir);
+  menuleriKapat(m);
+  b.classList.toggle("acik", m.classList.toggle("acik"));
+}));
+$$(".acilir").forEach((m) => m.addEventListener("click", (e) => e.stopPropagation()));
+document.addEventListener("click", () => menuleriKapat());
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") menuleriKapat(); });
+function profilSecenekleriCiz() {
+  const kap = $("#profilSecenekleri");
+  kap.innerHTML = "";
+  ["dusuk", "orta", "yuksek", "maks"].forEach((k, n) => {
+    const p = profiller[k];
+    if (!p) return;
+    const b = el("button", "secenek");
+    b.dataset.profil = k;
+    const cubuk = el("span", "profil-cubuk" + (k === "maks" ? " maks" : ""));
+    for (let i = 0; i < 4; i++) cubuk.appendChild(el("i", i <= n ? "dolu" : ""));
+    const metin = el("span");
+    metin.append(el("b", null, p.ad), el("small", null, p.not),
+                 el("div", "detay", `bağlam ${p.baglam.toLocaleString("tr")} · en çok ${p.max_adim} adım · ${p.duzeltme ? p.duzeltme + " denetim turu" : "denetim yok"}`));
+    b.append(cubuk, metin);
+    b.onclick = async () => { await ayarla("profil", k); setTimeout(menuleriKapat, 180); };
+    kap.appendChild(b);
+  });
+}
+$("#tBellek").onchange = (e) => ayarla("uzun_bellek", e.target.checked);
+$("#aUzun").onchange = (e) => ayarla("uzun_bellek", e.target.checked);
+function profilTablosuCiz() {
+  const kap = $("#profilTablosu");
+  if (!kap) return;
+  kap.innerHTML = "";
+  const dusunme = { kapali: "düşünme yok", low: "az düşünür", medium: "orta düşünür", high: "çok düşünür" };
+  Object.entries(profiller).filter(([k]) => !k.startsWith("_")).forEach(([k, p]) => {
+    const s = el("div", "profil-satir" + (k === ayar.profil ? " secili" : ""));
+    s.append(el("b", null, p.ad), el("span", null, dusunme[p.dusunme]), el("span", null, `bağlam ${p.baglam.toLocaleString("tr")}`),
+             el("span", null, `${p.max_adim} adım`), el("span", null, p.duzeltme ? `${p.duzeltme} düzeltme` : "denetim yok"), el("small", null, p.not));
+    kap.appendChild(s);
+  });
+}
+$("#tAraclar").onchange = (e) => ayarla("araclar", e.target.checked);
+$("#tInternet").onchange = (e) => ayarla("internet", e.target.checked);
+async function otomatikDegistir(ac) {
+  if (ac && !confirm("Otomatik onay açılırsa SENTINEL dosya yazma, komut çalıştırma ve açma işlemlerini sormadan yapar.\n\nEmin misin?")) { ustCiz(); return; }
+  await ayarla("otomatik_onay", ac);
+}
+$("#tOtomatik").onchange = (e) => otomatikDegistir(e.target.checked);
+$("#aOtomatik").onchange = (e) => otomatikDegistir(e.target.checked);
+$$("#modMenu [data-mod]").forEach((b) => (b.onclick = async () => { await ayarla("mod", b.dataset.mod); setTimeout(menuleriKapat, 180); }));
+async function klasorSec() { menuleriKapat(); await api.klasor_sec(); ayar = (await api.baslangic()).ayar; ustCiz(); }
+$("#klasorSec").onclick = klasorSec;
+$("#klasorSec2").onclick = klasorSec;
+$("#modelSecici").onchange = async (e) => { await ayarla("model", e.target.value); modelPaneliCiz(); bosBilgisi(); };
+
+function modelSeciciCiz(modeller) {
+  const s = $("#modelSecici");
+  s.innerHTML = "";
+  if (!modeller.length) { s.appendChild(el("option", null, "Model yok")); s.disabled = true; return; }
+  s.disabled = false;
+  modeller.forEach((m) => {
+    const o = el("option", null, m.ad);
+    o.value = m.ad;
+    if (m.ad === ayar.model) o.selected = true;
+    s.appendChild(o);
+  });
+}
+function bosBilgisi() {
+  const bos = $("#bos");
+  if (!bos) return;
+  bos.querySelector(".uyari-bant")?.remove();
+  const bilgi = bos.querySelector("#bosBilgi");
+  if (yukluAdlar.length) {
+    if (bilgi) bilgi.textContent = `${ayar.model} bu bilgisayarda hazır. Token yok, hesap yok, ücret yok.`;
+    return;
+  }
+  const b = el("div", "uyari-bant");
+  b.appendChild(el("span", null, "Henüz model yok. Başlamak için bir model indir (önerilen: qwen3.5:9b, ~6 GB)."));
+  const d = el("button", "dugme", "Model indir");
+  d.onclick = () => panelAc("modeller");
+  b.appendChild(d);
+  bos.appendChild(b);
+}
+
+// ——— sistem paneli ———
+const tarihce = { cpu: [], gpu: [], vram: [] };
+let sistemZamanlayici = null;
+$("#sistemAc").onclick = () => sistemPaneli(!$("#sistem").classList.contains("acik"));
+$("#sistemKapat").onclick = () => sistemPaneli(false);
+function sistemPaneli(ac) {
+  $("#sistem").classList.toggle("acik", ac);
+  document.body.classList.toggle("sistem-acik", ac);
+  if (ac) { $("#sistem").scrollTop = 0; $(".sistem-ic").scrollTop = 0; }
+  $("#sistemAc").classList.toggle("acik", ac);
+  try { localStorage.setItem("sistemPaneli", ac ? "1" : "0"); } catch (_) {}
+  clearInterval(sistemZamanlayici);
+  if (ac) { sistemOlc(); sistemZamanlayici = setInterval(sistemOlc, 1000); }
+}
+function olcerCiz(id, yuzde, metin) {
+  const e = $(id);
+  e.querySelector(".dolu").style.strokeDashoffset = 264 * (1 - Math.min(100, yuzde || 0) / 100);
+  e.querySelector("b").textContent = metin;
+}
+async function sistemOlc() {
+  let s;
+  try { s = await api.sistem(); } catch (_) { return; }
+  const g = s.gpu || {};
+  const vramYuzde = g.vram_toplam_gb ? (100 * g.vram_gb) / g.vram_toplam_gb : 0;
+  olcerCiz("#oCpu", s.cpu, `${Math.round(s.cpu)}%`);
+  olcerCiz("#oGpu", g.kullanim, g.kullanim != null ? `${Math.round(g.kullanim)}%` : "–");
+  $("#bRam").style.width = (100 * s.ram_gb) / s.ram_toplam_gb + "%";
+  $("#tRam").textContent = `${s.ram_gb} / ${s.ram_toplam_gb} GB`;
+  // VRAM: model ve diğer uygulamalar ayrı renkte; Model satırı: modelin ekran kartındaki ve RAM'e taşan kısmı
+  const mVram = s.modeller.reduce((t, m) => t + (m.vram_gb || 0), 0);
+  const mRam = s.modeller.reduce((t, m) => t + (m.ram_gb || 0), 0);
+  const top = g.vram_toplam_gb || 1;
+  $("#bVramModel").style.width = Math.min(100, (100 * mVram) / top) + "%";
+  $("#bVram").style.width = Math.max(0, vramYuzde - (100 * mVram) / top) + "%";
+  $("#tVram").textContent = g.vram_toplam_gb ? `${g.vram_gb.toFixed(1)} / ${g.vram_toplam_gb.toFixed(1)} GB` : "–";
+  const mTop = mVram + mRam;
+  $("#bModelGpu").style.width = mTop ? (100 * mVram) / mTop + "%" : "0";
+  $("#bModelRam").style.width = mTop ? (100 * mRam) / mTop + "%" : "0";
+  $("#tModel").textContent = mTop ? `${mVram.toFixed(1)} VRAM` + (mRam > 0.05 ? ` + ${mRam.toFixed(1)} RAM` : "") : "yüklü değil";
+  $("#tModel").title = mTop ? `Model ekran kartında ${mVram.toFixed(2)} GB, RAM'de ${mRam.toFixed(2)} GB. Diğer uygulamalar: ${Math.max(0, g.vram_gb - mVram).toFixed(2)} GB VRAM` : "";
+  sicaklikCiz("#sGpu", g.sicaklik, g.ad ? null : "NVIDIA kartı yok");
+  sicaklikCiz("#sCpu", s.cpu_sicaklik, s.cpu_sicaklik_destek === false ? "Bu bilgisayar Windows'a işlemci sıcaklığı vermiyor" : null);
+  $("#tGuc").textContent = g.guc_w != null ? `${Math.round(g.guc_w)} W` : "–";
+  $("#tHiz").textContent = sonHiz != null ? `${sonHiz} t/s` : "–";
+  $("#gpuAdi").textContent = g.ad || "NVIDIA ekran kartı bulunamadı";
+  for (const [k, v] of [["cpu", s.cpu], ["gpu", g.kullanim || 0], ["vram", vramYuzde]]) {
+    tarihce[k].push(v); if (tarihce[k].length > 60) tarihce[k].shift();
+  }
+  grafikCiz();
+  const ym = $("#yukluModel");
+  ym.innerHTML = "";
+  if (!s.modeller.length) ym.textContent = "Model yüklü değil (ilk mesajda yüklenir, 5 dk boşta kalınca bellekten çıkar).";
+  s.modeller.forEach((m) => {
+    ym.appendChild(el("b", null, m.ad));
+    const bol = el("div", "bolunme");
+    const gp = el("div", "g"); gp.style.width = m.gpu_yuzde + "%";
+    const cp = el("div", "c"); cp.style.width = 100 - m.gpu_yuzde + "%";
+    bol.append(gp, cp);
+    ym.appendChild(bol);
+    ym.appendChild(el("small", null, `${m.boyut_gb} GB · %${m.gpu_yuzde} ekran kartında, %${100 - m.gpu_yuzde} RAM'de · bağlam ${m.baglam?.toLocaleString("tr") || "?"}`));
+    if (s.sigan_baglam && ayar.vram_oto) ym.appendChild(el("small", "vram-not", `✓ VRAM optimizasyonu: bağlam ${s.sigan_baglam.toLocaleString("tr")} ile sınırlandı`));
+    if (m.gpu_yuzde < 100) ym.appendChild(el("small", null, "Bir kısmı RAM'de çalıştığı için yavaşlar. Düşük profil, diğer uygulamaları (tarayıcı, oyun başlatıcı) kapatmak ya da Ayarlar > Genel > Ekran kartı kullanımı: Tamamı ekran kartında seçeneği hızlandırır."));
+  });
+  $(".izin-baslik").classList.toggle("gizli", !s.izinli.length);
+  const iz = $("#izinliler");
+  iz.innerHTML = "";
+  s.izinli.forEach((a) => iz.appendChild(el("span", null, (ARAC[a] || [, a])[1])));
+}
+function sicaklikCiz(id, derece, yokMetni) {
+  const e = $(id), b = e.querySelector("b");
+  e.classList.remove("ilik", "sicak");
+  if (derece == null) {
+    b.textContent = yokMetni || "ölçülüyor…"; b.className = "yok";
+    e.querySelector(".ince").style.display = "none";
+    return;
+  }
+  b.className = ""; b.textContent = `${Math.round(derece)}°C`;
+  e.querySelector(".ince").style.display = "";
+  e.querySelector(".ince div").style.width = Math.min(100, derece) + "%";
+  if (derece >= 85) e.classList.add("sicak"); else if (derece >= 70) e.classList.add("ilik");
+}
+$("#bosalt").onclick = async () => { const b = $("#bosalt"); b.disabled = true; b.textContent = "Boşaltılıyor…"; await api.bellegi_bosalt(); b.textContent = "VRAM'i boşalt"; b.disabled = false; };
+function grafikCiz() {
+  const c = $("#grafik"), x = c.getContext("2d");
+  const W = c.width, H = c.height;
+  x.clearRect(0, 0, W, H);
+  x.strokeStyle = "rgba(255,255,255,.05)"; x.lineWidth = 1;
+  [0.25, 0.5, 0.75].forEach((p) => { x.beginPath(); x.moveTo(0, H * p); x.lineTo(W, H * p); x.stroke(); });
+  for (const [k, renk] of [["vram", "#bf5af2"], ["gpu", "#64d2ff"], ["cpu", "#FFDC01"]]) {
+    const d = tarihce[k];
+    if (d.length < 2) continue;
+    x.beginPath();
+    d.forEach((v, i) => { const px = W - (d.length - 1 - i) * (W / 59), py = H - 6 - (v / 100) * (H - 12); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.strokeStyle = renk; x.lineWidth = Math.max(1.5, H / 46); x.lineJoin = "round"; x.stroke();
+  }
+}
+
+// ——— ayarlar penceresi ———
+function panelAc(sekme) {
+  $("#perde").classList.remove("gizli");
+  $$(".sekmeler [data-sekme]").forEach((b) => b.classList.toggle("secili", b.dataset.sekme === sekme));
+  $$(".sekme").forEach((s) => s.classList.toggle("gizli", s.id !== "s-" + sekme));
+  if (sekme === "bellek") api.bellek_listesi().then(bellekCiz);
+  if (sekme === "modeller") modelleriYenile();
+}
+$$("[data-panel]").forEach((b) => (b.onclick = () => panelAc(b.dataset.panel)));
+$$("[data-sekme]").forEach((b) => (b.onclick = () => panelAc(b.dataset.sekme)));
+function panelKapat() {
+  const p = $("#perde");
+  if (p.classList.contains("gizli") || p.classList.contains("kapaniyor")) return;
+  p.classList.add("kapaniyor");
+  setTimeout(() => { p.classList.add("gizli"); p.classList.remove("kapaniyor"); }, 210);
+}
+$("#kapat").onclick = panelKapat;
+$("#perde").onclick = (e) => { if (e.target.id === "perde") panelKapat(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") panelKapat(); });
+
+async function modelleriYenile() {
+  const r = await api.modeller();
+  if (r.hata) { durumYaz(false, r.hata); return; }
+  sonModeller = r.modeller;
+  yukluAdlar = r.modeller.map((m) => m.ad);
+  ayar.model = r.secili;
+  modelSeciciCiz(r.modeller);
+  modelPaneliCiz();
+  bosBilgisi();
+}
+function modelPaneliCiz() {
+  const y = $("#yukluModeller");
+  y.innerHTML = "";
+  if (!sonModeller.length) y.appendChild(el("div", "aciklama", "Yüklü model yok."));
+  sonModeller.forEach((m) => {
+    const o = el("div", "oge" + (m.ad === ayar.model ? " secili" : ""));
+    const b = el("div", "bilgi");
+    b.append(el("b", null, m.ad), el("small", null, `${m.parametre} · ${m.nicemleme} · ${m.boyut_gb} GB`));
+    const sec = el("button", "dugme lacivert kucuk", m.ad === ayar.model ? "Kullanılıyor" : "Kullan");
+    sec.disabled = m.ad === ayar.model;
+    sec.onclick = async () => { await ayarla("model", m.ad); modelleriYenile(); };
+    const sil = el("button", "dugme tehlike kucuk", "Sil");
+    sil.onclick = async () => { if (confirm(`${m.ad} silinsin mi? (${m.boyut_gb} GB yer açılır)`)) { await api.model_sil(m.ad); modelleriYenile(); } };
+    o.append(b, sec, sil);
+    y.appendChild(o);
+  });
+  const on = $("#onerilenModeller");
+  on.innerHTML = "";
+  onerilen.forEach((m) => {
+    const o = el("div", "oge");
+    const b = el("div", "bilgi");
+    b.append(el("b", null, m.ad), el("small", null, `${m.boyut} · ${m.not}`));
+    const var_ = yukluAdlar.includes(m.ad);
+    const d = el("button", var_ ? "dugme hayalet kucuk" : "dugme kucuk", var_ ? "Yüklü ✓" : "İndir");
+    d.disabled = var_ || indiriliyor;
+    d.onclick = () => indir(m.ad);
+    o.append(b, d);
+    on.appendChild(o);
+  });
+}
+let indiriliyor = false;
+async function indir(ad) {
+  if (indiriliyor) return;
+  const r = await api.model_indir(ad);
+  if (r.hata) return alert(r.hata);
+  indiriliyor = true;
+  $("#indirme").classList.remove("gizli");
+  $("#indirmeMetni").textContent = `${ad}: başlıyor…`;
+  $("#indirmeCubuk").style.width = "0";
+  modelPaneliCiz();
+}
+$("#ozelIndir").onclick = () => { const ad = $("#ozelModel").value.trim(); if (ad) indir(ad); };
+$("#indirmeIptal").onclick = () => api.indirme_iptal();
+function indirmeGuncelle(o) {
+  const yuzde = o.toplam ? Math.floor((o.tamam / o.toplam) * 100) : null;
+  const gb = (x) => (x / 1e9).toFixed(2);
+  $("#indirmeMetni").textContent = yuzde != null ? `${o.ad} · %${yuzde} · ${gb(o.tamam)} / ${gb(o.toplam)} GB` : `${o.ad} · ${o.durum}`;
+  if (yuzde != null) $("#indirmeCubuk").style.width = yuzde + "%";
+}
+function indirmeBitti(o) {
+  indiriliyor = false;
+  $("#indirmeMetni").textContent = o.hata ? `${o.ad}: ${o.hata}` : `${o.ad} indirildi ✓`;
+  if (!o.hata) $("#indirmeCubuk").style.width = "100%";
+  modelleriYenile();
+}
+
+// genel ayarlar
+function genelBagla() {
+  $("#aKisa").value = String(ayar.kisa_bellek);
+  $("#aGpu").value = ayar.gpu_kullanimi;
+  $("#aTutma").value = ayar.tutma;
+  $("#aKisa").onchange = (e) => ayarla("kisa_bellek", parseInt(e.target.value, 10));
+  $("#aGpu").onchange = (e) => ayarla("gpu_kullanimi", e.target.value);
+  $("#aTutma").onchange = (e) => ayarla("tutma", e.target.value);
+  $("#aOled").checked = !!ayar.oled;
+  $("#aOled").onchange = async (e) => { await ayarla("oled", e.target.checked); oledUygula(); };
+  $("#aOledMod").onchange = (e) => oledModu(e.target.checked);
+  $("#aKoruyucu").value = String(ayar.koruyucu_dk);
+  $("#aKoruyucu").onchange = (e) => ayarla("koruyucu_dk", parseInt(e.target.value, 10));
+  $("#aKv").value = ayar.kv_onbellek || "q8_0";
+  $("#aKv").onchange = async (e) => { const r = await api.ayar_degistir("kv_onbellek", e.target.value); if (r._hata) { bildirim(r._hata); e.target.value = ayar.kv_onbellek; } else ayar = r; };
+  $("#aVram").checked = !!ayar.vram_oto;
+  $("#aVram").onchange = (e) => ayarla("vram_oto", e.target.checked);
+  $("#aAdres").value = ayar.ollama_adresi;
+  $("#aOlcek").value = String(ayar.olcek || 0);
+  $("#aOlcek").onchange = async (e) => { await ayarla("olcek", parseFloat(e.target.value)); olcekUygula(); };
+  $("#aAdres").onchange = (e) => ayarla("ollama_adresi", e.target.value.trim());
+  $("#izinSifirla").onclick = async () => { await api.izinleri_sifirla(); $("#izinSifirla").textContent = "Sıfırlandı ✓"; };
+}
+
+// bellek
+function bellekCiz(liste) {
+  const kap = $("#bellekListesi");
+  kap.innerHTML = "";
+  if (!liste.length) kap.appendChild(el("div", "aciklama", "Henüz kayıt yok."));
+  liste.forEach((k, i) => {
+    const o = el("div", "oge");
+    const b = el("div", "bilgi");
+    b.append(el("span", null, k.bilgi), el("small", null, k.tarih));
+    const sil = el("button", "dugme tehlike kucuk", "Sil");
+    sil.onclick = async () => bellekCiz(await api.bellek_sil(i + 1));
+    o.append(b, sil);
+    kap.appendChild(o);
+  });
+}
+$("#bellekEkle").onclick = async () => {
+  const v = $("#bellekYeni").value.trim();
+  if (!v) return;
+  bellekCiz(await api.bellek_ekle(v));
+  $("#bellekYeni").value = "";
+};
+
+// sağ altta kısa süreli bildirim (VRAM optimizasyonu vb.)
+function bildirim(metin) {
+  const b = el("div", "bildirim", metin);
+  document.body.appendChild(b);
+  requestAnimationFrame(() => b.classList.add("gorunur"));
+  setTimeout(() => { b.classList.remove("gorunur"); setTimeout(() => b.remove(), 400); }, 6500);
+}
+function durumYaz(hazir, metin) {
+  $("#durum").className = "durum " + (hazir ? "hazir" : "hata");
+  $("#durumMetni").textContent = metin;
+}
+
+// ——— ölçek: pencere boyutuna göre otomatik ya da sabit (Ayarlar > Genel) ———
+const TASARIM = { g: 1380, y: 860 };   // arayüzün %100 göründüğü pencere boyutu (CSS px)
+let olcek = 1;
+function olcekUygula() {
+  const otomatik = Math.min(innerWidth / TASARIM.g, innerHeight / TASARIM.y);
+  olcek = ayar.olcek > 0 ? ayar.olcek : Math.round(Math.min(1.4, Math.max(0.85, otomatik)) * 20) / 20;
+  document.body.style.zoom = olcek;
+  const etkin = innerWidth / olcek;   // ölçek sonrası kullanılabilir genişlik
+  document.body.classList.toggle("dar", etkin < 1240);
+  document.body.classList.toggle("cok-dar", etkin < 860);
+  const c = $("#grafik");
+  const dpr = (window.devicePixelRatio || 1) * olcek;   // grafik her ölçekte keskin
+  if (c.width !== Math.round(280 * dpr)) { c.width = Math.round(280 * dpr); c.height = Math.round(70 * dpr); grafikCiz(); }
+  ustCiz();
+}
+window.addEventListener("resize", olcekUygula);
+document.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey) return;
+  const adim = { "+": 0.1, "=": 0.1, "-": -0.1, "0": 0 }[e.key];
+  if (adim === undefined) return;
+  e.preventDefault();
+  const yeni = adim === 0 ? 0 : Math.round(Math.min(1.8, Math.max(0.7, olcek + adim)) * 10) / 10;
+  ayarla("olcek", yeni).then(() => { $("#aOlcek").value = String(yeni); olcekUygula(); });
+});
+
+// ——— OLED koruması: piksel kaydırma, boşta karartma, ekran koruyucu ———
+const KAYMA = [[0, 0], [1, 0], [2, 1], [1, 2], [0, 2], [-1, 1], [-2, 0], [-1, -1], [0, -2], [1, -1]];   // ±2 px yörünge
+let kaymaSira = 0, sonHareket = Date.now(), kaymaZamanlayici = null;
+function oledUygula() {
+  document.body.classList.toggle("oled", !!ayar.oled);
+  clearInterval(kaymaZamanlayici);
+  if (ayar.oled) {
+    kaymaZamanlayici = setInterval(() => {
+      kaymaSira = (kaymaSira + 1) % KAYMA.length;
+      const [x, y] = KAYMA[kaymaSira];
+      document.body.style.translate = `${x}px ${y}px`;
+    }, 60000);
+  } else {
+    document.body.style.translate = "";
+    document.body.classList.remove("bosta");
+  }
+}
+function hareketVar() {
+  sonHareket = Date.now();
+  document.body.classList.remove("bosta");
+  if ($("#koruyucu").classList.contains("acik")) koruyucuKapat();
+}
+["mousemove", "mousedown", "keydown", "wheel", "touchstart"].forEach((o) => window.addEventListener(o, hareketVar, { passive: true }));
+let koruyucuZamanlayici = null;
+function koruyucuAc() {
+  const k = $("#koruyucu");
+  k.classList.add("acik");
+  const tasi = () => {
+    const i = k.querySelector(".koruyucu-isaret");
+    const s = new Date();
+    $("#koruyucuSaat").textContent = s.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+    i.style.left = 10 + Math.random() * 70 + "%";
+    i.style.top = 10 + Math.random() * 65 + "%";
+  };
+  tasi();
+  koruyucuZamanlayici = setInterval(tasi, 8000);   // işaret hiçbir yerde uzun durmaz
+}
+function koruyucuKapat() {
+  $("#koruyucu").classList.remove("acik");
+  clearInterval(koruyucuZamanlayici);
+}
+// ——— OLED modu: tam ekran, bütün kenarlar gizli; fare gelince kayarak görünür, 2,5 sn sonra gizlenir ———
+let gizleZamanlayici = null, kenarUstunde = false, sonFare = 0;
+const UZERINDE_AZAMI_MS = 6000;   // fare panelin üstünde hareketsizse en fazla bu kadar açık kalır
+function oledModu(ac) {
+  ayarla("oled_mod", ac);
+  ayar.oled_mod = ac;
+  api.tam_ekran(ac);
+  document.body.classList.toggle("oled-mod", ac);
+  $("#oledAc").classList.toggle("acik", ac);
+  $("#aOledMod").checked = ac;
+  kenarUstunde = false;            // ◐'ye tıklayan fare üst çubukta kalınca çubuk kilitlenmesin
+  if (ac) kenarlariGoster(1600);   // önce görünür, sonra kayarak çekilir: giriş de animasyonlu olsun
+  else document.body.classList.remove("goster", "yaziyor");
+}
+function kenarlariGoster(sure = 2500) {
+  if (!ayar.oled_mod) return;
+  document.body.classList.add("goster");
+  clearTimeout(gizleZamanlayici);
+  gizleZamanlayici = setTimeout(kenarlariGizle, sure);
+}
+function kenarlariGizle() {
+  const menuAcik = $(".acilir.acik") || !$("#perde").classList.contains("gizli");
+  const yaziVar = document.activeElement === kutu && kutu.value.trim();
+  const uzerinde = kenarUstunde && Date.now() - sonFare < UZERINDE_AZAMI_MS;
+  if (uzerinde || menuAcik || yaziVar) { gizleZamanlayici = setTimeout(kenarlariGizle, 1000); return; }
+  document.body.classList.remove("goster", "yaziyor");
+}
+["#yan", "header", "footer", "#sistem"].forEach((s) => {
+  $(s).addEventListener("mouseenter", () => (kenarUstunde = true));
+  // gizlenen panel imlecin altından çekilince de mouseleave gelir; burada yeniden gösterme (döngü olur)
+  $(s).addEventListener("mouseleave", () => (kenarUstunde = false));
+});
+// Chromium, imleç durduğu hâlde altındaki içerik kayınca sahte mousemove üretir; gizlenen çubuk imlecin
+// altından çekilirken bu olay onu geri çağırıp döngüye sokar. Yalnız gerçek hareketi (>3 px) say.
+let fareX = null, fareY = null;
+window.addEventListener("mousemove", (e) => {
+  if (fareX !== null && Math.abs(e.screenX - fareX) + Math.abs(e.screenY - fareY) <= 3) return;
+  fareX = e.screenX; fareY = e.screenY;
+  sonFare = Date.now();
+  kenarlariGoster();
+}, { passive: true });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "F11") { e.preventDefault(); oledModu(!ayar.oled_mod); return; }
+  if (!ayar.oled_mod) return;
+  // OLED modunda yazmaya başlayınca yalnız yazı kutusu gelir ve odaklanır
+  if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.target.closest("input, textarea, select")) kutu.focus();
+  if (document.activeElement === kutu) {
+    document.body.classList.add("yaziyor");
+    clearTimeout(gizleZamanlayici);
+    gizleZamanlayici = setTimeout(kenarlariGizle, 4000);
+  }
+});
+$("#oledAc").onclick = () => oledModu(!ayar.oled_mod);
+
+// ——— kenar çubuğu daraltma (animasyonlu) ———
+function yanCiz() { document.body.classList.toggle("yan-kapali", !!ayar.yan_kapali); $("#yanAc").classList.toggle("acik", !ayar.yan_kapali); }
+$("#yanAc").onclick = async () => { await ayarla("yan_kapali", !ayar.yan_kapali); yanCiz(); };
+document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.key.toLowerCase() === "b") { e.preventDefault(); $("#yanAc").click(); } });
+
+setInterval(() => {
+  const bosSn = (Date.now() - sonHareket) / 1000;
+  if (ayar.oled && !calisiyor && bosSn > 60) document.body.classList.add("bosta");
+  const dk = Number(ayar.koruyucu_dk) || 0;
+  if (dk && !calisiyor && bosSn > dk * 60 && !$("#koruyucu").classList.contains("acik")) koruyucuAc();
+}, 5000);
+
+// ——— başlangıç ———
+window.addEventListener("pywebviewready", async () => {
+  api = window.pywebview.api;
+  const b = await api.baslangic();
+  ayar = b.ayar; onerilen = b.onerilen; profiller = b.profiller;
+  profilSecenekleriCiz();
+  olcekUygula();
+  oledUygula();
+  yanCiz();
+  if (ayar.oled_mod) oledModu(true);
+  genelBagla();
+  onerileriBagla();
+  sohbetleriCiz(b.sohbetler);
+  let panel = "1";
+  try { panel = localStorage.getItem("sistemPaneli") ?? "1"; } catch (_) {}
+  sistemPaneli(panel === "1");
+  const r = await api.ollama_hazirla();
+  if (r.hata) { durumYaz(false, r.hata); return; }
+  durumYaz(true, "Yerel · çevrimdışı çalışabilir");
+  sonModeller = r.modeller; yukluAdlar = r.modeller.map((m) => m.ad); ayar.model = r.secili;
+  modelSeciciCiz(r.modeller);
+  bosBilgisi();
+  requestAnimationFrame(ustCiz);
+  kutu.focus();
+});

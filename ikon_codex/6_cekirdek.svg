@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">SENTINEL — Çekirdek</title>
+  <desc id="desc">Üç yüzü tek hacimde birleşen kompakt blok, zekânın bütünüyle kendi bilgisayarınızda bulunduğunu anlatır.</desc>
+  <rect width="1024" height="1024" rx="224" fill="#0A0A0C"/>
+  <g fill="#FFDC01"><path d="M 491.21 227.98 Q 512 216 532.79 227.98 L 727.21 340.02 Q 748 352 727.21 363.98 L 532.79 476.02 Q 512 488 491.21 476.02 L 296.79 363.98 Q 276 352 296.79 340.02 Z"/><path d="M 232 440 Q 232 416 252.88 427.83 L 451.12 540.17 Q 472 552 472 576 L 472 784 Q 472 808 451.12 796.17 L 252.88 683.83 Q 232 672 232 648 Z"/><path d="M 552 576 Q 552 552 572.88 540.17 L 771.12 427.83 Q 792 416 792 440 L 792 648 Q 792 672 771.12 683.83 L 572.88 796.17 Q 552 808 552 784 Z"/></g>
+</svg>

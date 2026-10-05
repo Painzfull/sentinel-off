@@ -1,0 +1,263 @@
+"""Sahte modelle testler (Ollama'ya istek yok): .venv\\Scripts\\python.exe -m pytest testler -q"""
+import json
+import threading
+
+import pytest
+
+from asistan import ajan as ajan_mod, araclar as araclar_mod, ayarlar, bellek
+from asistan.llm import AracCagrisi, Yanit
+
+
+class SahteOllama:
+    """Sırayla hazır yanıtlar döndürür; gelen mesajları kaydeder."""
+
+    def __init__(self, yanitlar):
+        self.yanitlar, self.gelen = list(yanitlar), []
+
+    def sohbet(self, model, mesajlar, araclar, dusunme, baglam, parca, iptal, **_):
+        self.gelen.append(mesajlar)
+        y = self.yanitlar.pop(0)
+        if y.icerik:
+            parca("icerik", y.icerik)
+        return y
+
+
+@pytest.fixture(autouse=True)
+def gecici_veri(tmp_path, monkeypatch):
+    monkeypatch.setattr(ayarlar, "VERI", tmp_path / "veri")
+    monkeypatch.setattr(ayarlar, "BELLEK_DOSYASI", tmp_path / "veri" / "bellek.json")
+
+
+def _ajan(sahte, klasor, onay=lambda *a: True, **ek):
+    ayar = {**ayarlar.VARSAYILAN, "model": "sahte", "calisma_klasoru": str(klasor), "internet": False, **ek}
+    olaylar = []
+    a = ajan_mod.Ajan(sahte, ayar, olaylar.append, onay, threading.Event(), gorsel=False)
+    return a, olaylar
+
+
+def test_arac_cagrisi_ve_cevap(tmp_path):
+    (tmp_path / "not.txt").write_text("merhaba dünya", encoding="utf-8")
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_oku", {"yol": "not.txt"})]), Yanit(icerik="İçinde 'merhaba dünya' yazıyor.")])
+    a, olaylar = _ajan(sahte, tmp_path)
+    gecmis = [{"role": "user", "content": "not.txt'de ne var?"}]
+    ozet = a.calistir(gecmis)
+    assert ozet["adim"] == 2
+    arac_sonucu = next(m for m in gecmis if m["role"] == "tool")
+    assert "merhaba dünya" in arac_sonucu["content"]
+    assert gecmis[-1]["content"].startswith("İçinde")
+    assert [o["tip"] for o in olaylar if o["tip"].startswith("arac")] == ["arac_basladi", "arac_bitti"]
+
+
+def test_reddedilen_komut_calismaz(tmp_path):
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_yaz", {"yol": "x.txt", "icerik": "a"})]), Yanit(icerik="Tamam.")])
+    sorulan = []
+    a, _ = _ajan(sahte, tmp_path, onay=lambda aid, ad, ozet: sorulan.append(ad) or False)
+    gecmis = [{"role": "user", "content": "x.txt yaz"}]
+    a.calistir(gecmis)
+    assert sorulan == ["dosya_yaz"]
+    assert not (tmp_path / "x.txt").exists()
+    assert "reddetti" in next(m for m in gecmis if m["role"] == "tool")["content"]
+
+
+def test_otomatik_onayda_sorulmaz(tmp_path):
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_yaz", {"yol": "x.txt", "icerik": "a"})]), Yanit(icerik="Yazdım.")])
+    a, _ = _ajan(sahte, tmp_path, onay=lambda *x: pytest.fail("sorulmamalıydı"), otomatik_onay=True)
+    a.calistir([{"role": "user", "content": "yaz"}])
+    assert (tmp_path / "x.txt").read_text(encoding="utf-8") == "a"
+
+
+def test_disaridaki_dosyayi_okumak_onayli(tmp_path):
+    ic = tmp_path / "ic"
+    ic.mkdir()
+    (tmp_path / "gizli.txt").write_text("sır", encoding="utf-8")
+    a = araclar_mod.Araclar(str(ic), internet=False, gorsel=False)
+    assert a._onay_okuma("../gizli.txt") is not None
+    assert a._onay_okuma("dosya.txt") is None
+
+
+def test_bilinmeyen_arac_ve_dongu_uyarisi(tmp_path):
+    ayni = AracCagrisi("dosya_listele", {"yol": "."})
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("yok_boyle", {})]), Yanit(arac_cagrilari=[ayni]),
+                         Yanit(arac_cagrilari=[ayni]), Yanit(arac_cagrilari=[ayni]), Yanit(icerik="bitti")])
+    a, _ = _ajan(sahte, tmp_path)
+    gecmis = [{"role": "user", "content": "?"}]
+    a.calistir(gecmis)
+    araclar = [m["content"] for m in gecmis if m["role"] == "tool"]
+    assert "adlı araç yok" in araclar[0]
+    assert ajan_mod.DONGU_UYARISI in araclar[-1]
+
+
+def test_adim_siniri(tmp_path):
+    sonsuz = [Yanit(arac_cagrilari=[AracCagrisi("dosya_listele", {"yol": str(i)})]) for i in range(3)]
+    sahte = SahteOllama(sonsuz + [Yanit(icerik="özet")])
+    monkeypatch_profil = {**ayarlar.PROFILLER["dusuk"], "max_adim": 3}
+    ayarlar.PROFILLER["_test"] = monkeypatch_profil
+    a, olaylar = _ajan(sahte, tmp_path, profil="_test")
+    gecmis = [{"role": "user", "content": "?"}]
+    a.calistir(gecmis)
+    assert gecmis[-1]["content"] == "özet"
+    assert any(o["tip"] == "bilgi" for o in olaylar)
+
+
+def test_dosya_duzenle_benzersiz_olmali(tmp_path):
+    (tmp_path / "k.py").write_text("a = 1\na = 1\n", encoding="utf-8")
+    a = araclar_mod.Araclar(str(tmp_path), internet=False, gorsel=False)
+    assert "hata" in a.dosya_duzenle("k.py", "a = 1", "a = 2")
+    assert "duzenlendi" in a.dosya_duzenle("k.py", "a = 1\na = 1", "a = 2")
+
+
+def test_baglam_kirpma_kullanici_mesajiyla_baslar():
+    mesajlar = []
+    for i in range(30):
+        mesajlar += [{"role": "user", "content": "x" * 300}, {"role": "assistant", "content": "", "tool_calls": [{}]},
+                     {"role": "tool", "content": "y" * 300}, {"role": "assistant", "content": "z" * 300}]
+    kirpik = ajan_mod.baglama_sigdir(mesajlar, 1000)
+    assert kirpik[0]["role"] == "user"
+    assert kirpik[-1] == mesajlar[-1]
+    assert len(kirpik) < len(mesajlar)
+
+
+def test_bellek_istemde_gorunur():
+    bellek.kaydet("Kullanıcı kısa cevap sever.")
+    bellek.kaydet("Kullanıcı kısa cevap sever.")   # tekrar eklenmez
+    assert len(bellek.kayitlar()) == 1
+    assert "kısa cevap" in ajan_mod.sistem_istemi({**ayarlar.VARSAYILAN, "model": "m"}, True)
+    assert "silindi" in bellek.sil(1)
+
+
+def test_bulut_modeli_listelenmez(monkeypatch):
+    from asistan import llm
+
+    class R:
+        ok = True
+        def raise_for_status(self): pass
+        def json(self):
+            return {"models": [{"name": "qwen3.5:9b", "size": 6.6e9, "details": {}},
+                               {"name": "gpt-oss:120b-cloud", "size": 0, "details": {}, "remote_host": "https://ollama.com"}]}
+
+    monkeypatch.setattr(llm.requests, "get", lambda *a, **k: R())
+    assert [m["ad"] for m in llm.Ollama("http://x").modeller()] == ["qwen3.5:9b"]
+
+
+def test_ajan_modu_plan_denetim_duzeltme(tmp_path):
+    (tmp_path / "a.txt").write_text("42", encoding="utf-8")
+    sahte = SahteOllama([
+        Yanit(icerik="1. a.txt'yi dosya_oku ile oku\n2. Sayıyı söyle"),                 # plan
+        Yanit(arac_cagrilari=[AracCagrisi("dosya_oku", {"yol": "a.txt"})]),             # uygula
+        Yanit(icerik="Dosyada bir sayı var."),                                         # eksik cevap
+        Yanit(icerik="EKSİK\nSayının kendisi söylenmedi."),                             # denetim
+        Yanit(icerik="Dosyadaki sayı 42."),                                            # düzeltme
+    ])
+    a, olaylar = _ajan(sahte, tmp_path, mod="ajan")
+    gecmis = [{"role": "user", "content": "a.txt'deki sayı ne?"}]
+    ozet = a.calistir(gecmis)
+    assert gecmis[-1]["content"] == "Dosyadaki sayı 42."
+    assert any(m.get("_plan") for m in gecmis) and any(m.get("_denetim") for m in gecmis)
+    assert ozet["adim"] == 5 and ozet["arac"] == 1
+    tipler = [o["tip"] for o in olaylar]
+    assert tipler.index("plan_basladi") < tipler.index("arac_basladi") < tipler.index("denetim_basladi")
+    assert sahte.yanitlar == []
+
+
+def test_ajan_modu_denetim_tamamsa_bitirir(tmp_path):
+    sahte = SahteOllama([Yanit(icerik="1. Cevapla"), Yanit(icerik="Merhaba!"), Yanit(icerik="TAMAM")])
+    a, _ = _ajan(sahte, tmp_path, mod="ajan")
+    gecmis = [{"role": "user", "content": "selam"}]
+    a.calistir(gecmis)
+    son_asistan = [m for m in gecmis if m["role"] == "assistant" and not m.get("_plan") and not m.get("_denetim")]
+    assert son_asistan[-1]["content"] == "Merhaba!"
+
+
+def test_kisa_bellek_son_mesajlar():
+    m = []
+    for i in range(6):
+        m += [{"role": "user", "content": f"s{i}"}, {"role": "assistant", "content": f"c{i}"}]
+    assert ajan_mod.kisa_bellek(m, 0) == m
+    assert [x["content"] for x in ajan_mod.kisa_bellek(m, 2)] == ["s4", "c4", "s5", "c5"]
+    assert ajan_mod.kisa_bellek(m, 1)[0]["content"] == "s5"
+
+
+def test_uzun_bellek_kapaliyken_okunmaz_yazilmaz(tmp_path):
+    bellek.kaydet("Gizli tercih")
+    ayar = {**ayarlar.VARSAYILAN, "model": "m", "uzun_bellek": False}
+    assert "Gizli tercih" not in ajan_mod.sistem_istemi(ayar, True)
+    a, _ = _ajan(SahteOllama([]), tmp_path, uzun_bellek=False)
+    assert not any(ad.startswith("bellek_") for ad in a.araclar)
+
+
+def test_coklu_plan_cozumleme():
+    from asistan.coklu import plani_coz
+    assert plani_coz('Plan:\n```json\n[{"ajan": "arastirmaci", "gorev": "Kuru bul"}]\n```') == [{"ajan": "arastirmaci", "gorev": "Kuru bul"}]
+    assert plani_coz("[]") == [] and plani_coz("anlamsız") == []
+    tek = plani_coz('{"ajan": "uygulayici", "gorev": "a"}\n{"ajan": "arastirmaci", "gorev": "b"}')   # köşeli parantezsiz
+    assert [g["ajan"] for g in tek] == ["uygulayici", "arastirmaci"]
+    assert plani_coz('[{"ajan": "hacker", "gorev": "x"}, {"ajan": "uygulayici", "gorev": "y"}]') == [{"ajan": "uygulayici", "gorev": "y"}]
+
+
+def test_coklu_ajan_akisi(tmp_path):
+    from asistan.coklu import CokluAjan
+    (tmp_path / "veri.txt").write_text("sıcaklık 21", encoding="utf-8")
+    sahte = SahteOllama([
+        Yanit(icerik='[{"ajan": "arastirmaci", "gorev": "veri.txt oku"}, {"ajan": "uygulayici", "gorev": "rapor.txt yaz"}]'),  # plan
+        Yanit(arac_cagrilari=[AracCagrisi("dosya_oku", {"yol": "veri.txt"})]),          # araştırmacı
+        Yanit(icerik="RAPOR: sıcaklık 21"),
+        Yanit(arac_cagrilari=[AracCagrisi("dosya_yaz", {"yol": "rapor.txt", "icerik": "21"})]),   # uygulayıcı
+        Yanit(icerik="RAPOR: rapor.txt yazıldı"),
+        Yanit(icerik="Sıcaklık 21; rapor.txt'ye yazdım."),                               # sentez
+        Yanit(icerik="TAMAM"),                                                          # denetim
+    ])
+    ayar = {**ayarlar.VARSAYILAN, "model": "sahte", "calisma_klasoru": str(tmp_path), "internet": False,
+            "mod": "coklu", "otomatik_onay": True}
+    olaylar = []
+    c = CokluAjan(sahte, ayar, olaylar.append, lambda *a: True, threading.Event(), gorsel=False)
+    gecmis = [{"role": "user", "content": "veri.txt'deki sıcaklığı rapor.txt'ye yaz"}]
+    ozet = c.calistir(gecmis)
+    assert (tmp_path / "rapor.txt").read_text(encoding="utf-8") == "21"
+    assert gecmis[-1]["content"].startswith("Sıcaklık 21")
+    assert [r["rol"] for r in gecmis[-2]["_coklu"]] == ["arastirmaci", "uygulayici"]
+    assert ozet["ajan_sayisi"] == 2 and ozet["arac"] == 2 and sahte.yanitlar == []
+    tipler = [o["tip"] for o in olaylar]
+    assert tipler.count("alt_ajan_basladi") == 2 and "denetim_basladi" in tipler
+
+
+def test_arastirmaci_yazamaz(tmp_path):
+    from asistan.coklu import ROLLER
+    a, _ = _ajan(SahteOllama([]), tmp_path)
+    kisitli = ajan_mod.Ajan(SahteOllama([]), {**a.ayar}, lambda o: None, lambda *x: True, threading.Event(), False,
+                            arac_filtresi=set(ROLLER["arastirmaci"]["araclar"]))
+    assert "dosya_yaz" not in kisitli.araclar and "komut_calistir" not in kisitli.araclar and "dosya_oku" in kisitli.araclar
+
+
+def test_niyet_yazip_birakan_ajan_durtulur(tmp_path):
+    sahte = SahteOllama([Yanit(icerik="Şimdi x.txt dosyasını yazacağım."),
+                         Yanit(arac_cagrilari=[AracCagrisi("dosya_yaz", {"yol": "x.txt", "icerik": "a"})]),
+                         Yanit(icerik="x.txt yazıldı.")])
+    a, _ = _ajan(sahte, tmp_path, otomatik_onay=True)
+    gecmis = [{"role": "user", "content": "x.txt yaz"}]
+    a.calistir(gecmis)
+    assert (tmp_path / "x.txt").exists() and gecmis[-1]["content"] == "x.txt yazıldı."
+    assert a.arac_kaydi == ["dosya_yaz(x.txt) -> başarılı"]
+
+
+def test_uzun_sayfa_okununca_soru_baglamdan_dusmez():
+    """Gerçek hata: dolar kuru sorusu + arama + uzun sayfa 8K bağlamı aşınca soru düşüyor, model cevap yazmıyordu."""
+    gecmis = [{"role": "user", "content": "eski soru " * 200}, {"role": "assistant", "content": "eski cevap " * 200},
+              {"role": "user", "content": "Bugün dolar/TL kuru kaç?"},
+              {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "web_ara", "arguments": {}}}]},
+              {"role": "tool", "content": "arama " * 600},
+              {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "sayfa_oku", "arguments": {}}}]},
+              {"role": "tool", "content": "sayfa " * 2000}]
+    kirpik = ajan_mod.baglama_sigdir(gecmis, 2000)
+    assert any(m["content"] == "Bugün dolar/TL kuru kaç?" for m in kirpik)
+    assert "kısaltıldı" in kirpik[-1]["content"] or "kısaltıldı" in kirpik[-3]["content"]
+    assert len(gecmis[-1]["content"]) == len("sayfa " * 2000)   # asıl geçmiş değişmedi
+
+
+def test_bos_cevapta_yeniden_istenir(tmp_path):
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_listele", {"yol": "."})]),
+                         Yanit(icerik="", dusunce="uzun düşünce"),
+                         Yanit(icerik="Klasör boş.")])
+    a, _ = _ajan(sahte, tmp_path)
+    gecmis = [{"role": "user", "content": "klasörde ne var?"}]
+    a.calistir(gecmis)
+    assert gecmis[-1]["content"] == "Klasör boş." and any(m.get("content") == ajan_mod.BOS_ISTEMI for m in gecmis)

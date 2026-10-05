@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-labelledby="title desc">
+  <title id="title">SENTINEL — İstikamet</title>
+  <desc id="desc">Geniş tabandan yükselen tek yön ucu, asistanın hedefe dönük karar verme yeteneğini simgeler.</desc>
+  <rect width="1024" height="1024" rx="224" fill="#0A0A0C"/>
+  <g fill="#FFDC01"><path d="M 466.91 250.99 Q 480 224 495.55 249.66 L 784.45 726.34 Q 800 752 772.59 739.82 L 539.41 636.18 Q 512 624 484.59 636.18 L 251.41 739.82 Q 224 752 237.09 725.01 Z"/></g>
+</svg>
