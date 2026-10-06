@@ -175,6 +175,14 @@ header {
 .md pre code { background: none; padding: 0; font-size: 13px; line-height: 1.6; }
 .md pre .kopyala { position: absolute; top: 8px; right: 8px; font-size: 12px; padding: 3px 10px; border-radius: 980px; border: 0; background: var(--yuzey3); color: var(--ikincil); opacity: 0; transition: opacity .2s; }
 .md pre:hover .kopyala { opacity: 1; }
+/* ```grafik blokları (Chart.js) */
+.grafik-kap { margin: .9em 0; border: 1px solid var(--cizgi); border-radius: 14px; background: #0c0c0d; padding: 14px 16px 8px; }
+.grafik { position: relative; height: 320px; }
+.grafik-veri summary { cursor: pointer; color: var(--soluk); font-size: 12px; margin-top: 8px; }
+.grafik-veri pre { max-height: 220px; overflow: auto; font-size: 12px; margin: 6px 0 4px; }
+.grafik-hata { color: var(--turuncu); font-size: 12.5px; margin-top: 8px; }
+.md pre.grafik-bekliyor { opacity: .55; }
+.md pre.grafik-bekliyor::before { content: "Grafik hazırlanıyor…"; display: block; color: var(--sari); font-size: 12px; margin-bottom: 6px; }
 .md table { border-collapse: collapse; margin: 1em 0; font-size: 14px; display: block; overflow-x: auto; }
 .md th, .md td { border-bottom: 1px solid var(--cizgi); padding: 8px 14px 8px 0; text-align: left; }
 .md th { color: var(--ikincil); font-weight: 600; font-size: 13px; }

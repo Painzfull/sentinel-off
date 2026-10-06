@@ -37,15 +37,69 @@ const ARAC = {
 
 // ——— markdown ———
 marked.setOptions({ gfm: true, breaks: true });
-function md(metin) {
+function md(metin, grafikler = true) {
   const kap = el("div", "md");
   kap.innerHTML = DOMPurify.sanitize(marked.parse(metin || ""), { FORBID_TAGS: ["style", "form", "input", "img"] });
   kap.querySelectorAll("pre").forEach((pre) => {
+    const kod = pre.querySelector("code");
+    if (kod && /language-(grafik|chart)\b/.test(kod.className)) {
+      if (grafikler) { grafikKur(pre, kod.textContent); return; }
+      pre.classList.add("grafik-bekliyor");   // akış sürerken JSON yarım: grafik cevap bitince çizilir
+    }
     const b = el("button", "kopyala", "Kopyala");
-    b.onclick = () => { navigator.clipboard.writeText(pre.querySelector("code")?.innerText || pre.innerText); b.textContent = "Kopyalandı ✓"; };
+    b.onclick = () => { navigator.clipboard.writeText(kod?.innerText || pre.innerText); b.textContent = "Kopyalandı ✓"; };
     pre.appendChild(b);
   });
   return kap;
+}
+
+// ——— grafik: modelin ```grafik bloğundaki Chart.js JSON'u (yalnız veri; işlev/kod çalıştırılmaz) ———
+const GRAFIK_TURLERI = ["line", "bar", "pie", "doughnut", "radar", "polarArea", "scatter", "bubble"];
+const GRAFIK_RENK = ["#FFDC01", "#64d2ff", "#30d158", "#ff9f0a", "#bf5af2", "#ff453a", "#8e9cff", "#ffd60a"];
+if (window.Chart) {
+  Chart.defaults.color = "#a1a1a6";
+  Chart.defaults.borderColor = "rgba(255,255,255,.08)";
+  Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue("--yazi") || "Segoe UI";
+  Chart.defaults.animation.duration = 900;
+}
+function grafikKur(pre, metin) {
+  let ayar;
+  try {
+    ayar = JSON.parse(metin);
+    if (!GRAFIK_TURLERI.includes(ayar.type)) throw new Error(`desteklenmeyen tür: ${ayar.type}`);
+    const ds = ayar.data?.datasets;
+    if (!Array.isArray(ds) || !ds.length || ds.length > 20) throw new Error("datasets 1-20 seri olmalı");
+    if (ds.some((d) => !Array.isArray(d.data) || d.data.length > 5000)) throw new Error("her seride data dizisi (en çok 5000)");
+  } catch (e) {
+    pre.appendChild(el("div", "grafik-hata", `Grafik çizilemedi: ${e.message}`));
+    return;
+  }
+  const tekRenkli = ["line", "radar", "scatter", "bubble"].includes(ayar.type) || ayar.data.datasets.length > 1;
+  ayar.data.datasets.forEach((d, i) => {
+    const r = GRAFIK_RENK[i % GRAFIK_RENK.length];
+    if (tekRenkli) {
+      d.borderColor ??= r;
+      d.backgroundColor ??= ayar.type === "line" || ayar.type === "radar" ? r + "33" : r + "cc";
+    } else {
+      d.backgroundColor ??= d.data.map((_, j) => GRAFIK_RENK[j % GRAFIK_RENK.length] + "cc");   // pasta/tek seri sütun
+      d.borderColor ??= "#000";
+    }
+    if (ayar.type === "line") { d.tension ??= 0.3; d.pointRadius ??= d.data.length > 60 ? 0 : 3; }
+  });
+  ayar.options = { responsive: true, maintainAspectRatio: false, ...(ayar.options || {}) };
+  ayar.options.plugins = { legend: { labels: { usePointStyle: true } }, ...(ayar.options.plugins || {}) };
+  const kap = el("div", "grafik");
+  const tuval = el("canvas");
+  kap.appendChild(tuval);
+  const ham = el("details", "grafik-veri");
+  ham.append(el("summary", null, "Veri (JSON)"), el("pre", null, metin.trim()));
+  const sarici = el("div", "grafik-kap");
+  sarici.append(kap, ham);
+  pre.replaceWith(sarici);
+  requestAnimationFrame(() => { try { new Chart(tuval, ayar); } catch (e) { kap.replaceWith(el("div", "grafik-hata", `Grafik çizilemedi: ${e.message}`)); } });
+}
+function grafikleriTemizle() {
+  if (window.Chart) Object.values(Chart.instances).forEach((c) => { if (!document.body.contains(c.canvas)) c.destroy(); });
 }
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[href]");
@@ -86,7 +140,7 @@ function metinCiz() {
       asama.metinEl.replaceWith(yeni); asama.metinEl = yeni;
     }
     if (tur?.metinEl) {
-      const yeni = md(tur.metin);
+      const yeni = md(tur.metin, !calisiyor);
       if (calisiyor) yeni.classList.add("imlec");
       tur.metinEl.replaceWith(yeni); tur.metinEl = yeni;
     }
@@ -120,7 +174,13 @@ function parcalariKapat() {
     tur.dusunceEl.classList.remove("akiyor");
     tur.dusunceEl.querySelector("summary").textContent = sn ? `${sn} saniye düşündü` : "Düşündü";
   }
-  if (tur.metinEl) tur.metinEl.classList.remove("imlec");
+  if (tur.metinEl) {
+    tur.metinEl.classList.remove("imlec");
+    if (/```(grafik|chart)/.test(tur.metin)) {   // metin tamamlandı: bekleyen grafikleri çiz
+      const yeni = md(tur.metin);
+      tur.metinEl.replaceWith(yeni);
+    }
+  }
   tur.metinEl = null; tur.dusunceEl = null;
 }
 
@@ -358,6 +418,7 @@ function gecis(is) {
 function temizle() { return gecis(temizleHemen); }
 function temizleHemen() {
   akis.innerHTML = "";
+  grafikleriTemizle();
   akis.appendChild(bosSablon.cloneNode(true));
   onerileriBagla();
   tur = null;
@@ -383,6 +444,7 @@ async function sohbetAc(id) {
 }
 function sohbetiCiz(s) {
   akis.innerHTML = "";
+  grafikleriTemizle();
   tur = null;
   for (const m of s.mesajlar) {
     if (m.role === "user") { if (!m._gizli && !m._arac_gorseli) kullaniciEkle(m.content); continue; }
