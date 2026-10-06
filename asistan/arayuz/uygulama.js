@@ -57,6 +57,29 @@ function md(metin, grafikler = true) {
 const GRAFIK_TURLERI = ["line", "bar", "pie", "doughnut", "radar", "polarArea", "scatter", "bubble"];
 const GRAFIK_RENK = ["#FFDC01", "#64d2ff", "#30d158", "#ff9f0a", "#bf5af2", "#ff453a", "#8e9cff", "#ffd60a"];
 if (window.Chart) {
+  // Arayüz ölçeği body.style.zoom ile uygulanıyor (olcekUygula); Chart.js fare konumunu zoom'lu sayfada yanlış
+  // hesaplıyor (ölçek 0,8'de fare %97'deyken %62 sanıyordu: sağ uçtaki değerlere ulaşılamıyordu). Konumu tarayıcının
+  // ham koordinatından ve tuvalin ekrandaki gerçek boyutundan yeniden hesapla.
+  Chart.register({
+    id: "zoomDuzelt",
+    beforeEvent(c, args) {
+      const e = args.event, n = e.native;
+      if (!n || n.clientX == null) return;
+      const r = c.canvas.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      e.x = ((n.clientX - r.left) * c.width) / r.width;
+      e.y = ((n.clientY - r.top) * c.height) / r.height;
+      // eksen etiketlerinin üstüne taşsa da en yakın uçtaki noktaya kilitlensin (son tarih kolay okunsun)
+      const a = c.chartArea;
+      if (a && e.type !== "mouseout" && e.x >= 0 && e.x <= c.width && e.y >= 0 && e.y <= c.height) {
+        e.x = Math.min(Math.max(e.x, a.left), a.right);
+        e.y = Math.min(Math.max(e.y, a.top), a.bottom);
+        args.inChartArea = true;
+      } else {
+        args.inChartArea = c.isPointInArea(e);
+      }
+    },
+  });
   Chart.defaults.color = "#a1a1a6";
   Chart.defaults.borderColor = "rgba(255,255,255,.08)";
   Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue("--yazi") || "Segoe UI";
@@ -118,8 +141,29 @@ function grafikKur(pre, metin) {
   });
   // ——— etkileşim: fare grafiğin her yerinde o noktadaki TÜM serilerin değerini gösteren açılır kutu ———
   const pastaMi = ["pie", "doughnut", "polarArea"].includes(ayar.type);
-  const sayiTr = (v) => (typeof v === "number" ? v.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : v ?? "–");
+  const sayilar = (d) => d.data.map((x) => (x && typeof x === "object" ? x.y : x)).filter((x) => typeof x === "number" && isFinite(x));
+  const ondalikli = ayar.data.datasets.some((d) => sayilar(d).some((x) => !Number.isInteger(x)));
+  const sayiTr = (v) => (typeof v === "number"
+    ? v.toLocaleString("tr-TR", { minimumFractionDigits: ondalikli && Math.abs(v) < 1e5 ? 2 : 0, maximumFractionDigits: 2 })
+    : v ?? "–");
   ayar.options = { responsive: true, maintainAspectRatio: false, locale: "tr-TR", ...(ayar.options || {}) };
+  // okunabilirlik: ölçekleri ayrık iki seri (ör. USD ~49, EUR ~56) ayrı eksenlerde; yoksa biri düz çizgi gibi görünür
+  const eksenli = ["line", "bar"].includes(ayar.type);
+  if (eksenli && ayar.data.datasets.length === 2 && !ayar.options.scales?.y1) {
+    const [a, b] = ayar.data.datasets.map(sayilar);
+    const [amin, amax, bmin, bmax] = [Math.min(...a), Math.max(...a), Math.min(...b), Math.max(...b)];
+    if (a.length && b.length && (amax < bmin || bmax < amin)) {
+      const [d0, d1] = ayar.data.datasets;
+      d1.yAxisID = "y1";
+      ayar.options.scales = { ...(ayar.options.scales || {}),
+        y: { ...(ayar.options.scales?.y || {}), position: "left", ticks: { color: d0.borderColor }, title: { display: true, text: d0.label, color: d0.borderColor } },
+        y1: { position: "right", grid: { drawOnChartArea: false }, ticks: { color: d1.borderColor }, title: { display: true, text: d1.label, color: d1.borderColor } } };
+    }
+  }
+  if (eksenli) {   // tarih etiketleri yatay ve seyrek
+    ayar.options.scales = ayar.options.scales || {};
+    ayar.options.scales.x = { ...(ayar.options.scales.x || {}), ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10, ...(ayar.options.scales.x?.ticks || {}) } };
+  }
   ayar.options.interaction = pastaMi ? { mode: "nearest", intersect: true } : { mode: "index", intersect: false, axis: "x" };
   ayar.options.hover = ayar.options.interaction;
   ayar.options.plugins = { legend: { labels: { usePointStyle: true } }, ...(ayar.options.plugins || {}) };
@@ -149,7 +193,30 @@ function grafikKur(pre, metin) {
   const ham = el("details", "grafik-veri");
   ham.append(el("summary", null, "Veri (JSON)"), el("pre", null, metin.trim()));
   const sarici = el("div", "grafik-kap");
-  sarici.append(kap, ham);
+  sarici.append(kap);
+  // özet: her seri için ilk → son, değişim, en düşük/en yüksek (fareyle gezmeden okunabilsin)
+  if (eksenli && ayar.data.labels?.length > 1) {
+    const ozet = el("div", "grafik-ozet");
+    ayar.data.datasets.forEach((d) => {
+      const s = d.data.map((x) => (x && typeof x === "object" ? x.y : x));
+      const gecerli = s.map((v, i) => [v, i]).filter(([v]) => typeof v === "number" && isFinite(v));
+      if (gecerli.length < 2) return;
+      const [ilk, ilkI] = gecerli[0], [son, sonI] = gecerli[gecerli.length - 1];
+      const enAz = gecerli.reduce((m, x) => (x[0] < m[0] ? x : m)), enCok = gecerli.reduce((m, x) => (x[0] > m[0] ? x : m));
+      const yuzde = ilk ? ((son - ilk) / Math.abs(ilk)) * 100 : null;
+      const satir = el("div", "grafik-ozet-satir");
+      const renk = el("i"); renk.style.background = Array.isArray(d.borderColor) ? d.borderColor[0] : d.borderColor;
+      const etiket = (i) => ayar.data.labels[i] ?? "";
+      satir.append(renk, el("b", null, d.label || "Değer"),
+        el("span", null, `${etiket(ilkI)} ${sayiTr(ilk)} → ${etiket(sonI)} ${sayiTr(son)}`),
+        el("span", yuzde == null ? "" : yuzde >= 0 ? "artis" : "azalis",
+           yuzde == null ? "" : `${yuzde >= 0 ? "▲ +" : "▼ "}%${Math.abs(yuzde).toLocaleString("tr-TR", { maximumFractionDigits: 2 })}`),
+        el("span", "soluk", `en düşük ${sayiTr(enAz[0])} (${etiket(enAz[1])}) · en yüksek ${sayiTr(enCok[0])} (${etiket(enCok[1])})`));
+      ozet.appendChild(satir);
+    });
+    if (ozet.children.length) sarici.appendChild(ozet);
+  }
+  sarici.appendChild(ham);
   pre.replaceWith(sarici);
   requestAnimationFrame(() => { try { new Chart(tuval, ayar); } catch (e) { kap.replaceWith(el("div", "grafik-hata", `Grafik çizilemedi: ${e.message}`)); } });
 }

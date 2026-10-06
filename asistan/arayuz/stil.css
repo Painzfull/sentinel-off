@@ -177,7 +177,14 @@ header {
 .md pre:hover .kopyala { opacity: 1; }
 /* ```grafik blokları (Chart.js) */
 .grafik-kap { margin: .9em 0; border: 1px solid var(--cizgi); border-radius: 14px; background: #0c0c0d; padding: 14px 16px 8px; }
-.grafik { position: relative; height: 320px; }
+.grafik { position: relative; height: 340px; }
+.grafik-ozet { margin-top: 10px; border-top: 1px solid var(--cizgi); padding-top: 8px; display: grid; gap: 5px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.grafik-ozet-satir { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.grafik-ozet-satir i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.grafik-ozet-satir b { font-weight: 600; min-width: 70px; }
+.grafik-ozet-satir .artis { color: var(--yesil); font-weight: 600; }
+.grafik-ozet-satir .azalis { color: var(--kirmizi); font-weight: 600; }
+.grafik-ozet-satir .soluk { color: var(--soluk); }
 .grafik-veri summary { cursor: pointer; color: var(--soluk); font-size: 12px; margin-top: 8px; }
 .grafik-veri pre { max-height: 220px; overflow: auto; font-size: 12px; margin: 6px 0 4px; }
 .grafik-hata { color: var(--turuncu); font-size: 12.5px; margin-top: 8px; }
