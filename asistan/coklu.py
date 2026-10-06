@@ -86,7 +86,9 @@ class CokluAjan:
     def __init__(self, ollama: Ollama, ayar: dict, dinleyici: Callable[[dict], None],
                  onay_iste: Callable[[str, str, str], bool], iptal: threading.Event, gorsel: bool):
         self.ollama, self.olay, self.onay_iste, self.iptal, self.gorsel = ollama, dinleyici, onay_iste, iptal, gorsel
-        self.ayar = {**ayar, "mod": "sohbet"}   # alt ajanlar tek döngü çalışır; plan/denetimi burası yapar
+        # alt ajanlar tek döngü çalışır; plan/denetimi burası yapar. Ara mesajlar alt ajanların iç panosuna değil,
+        # iş bitince yeni tur olarak sohbete gider (uygulama._calistir).
+        self.ayar = {**ayar, "mod": "sohbet", "_ara_mesaj": None}
         kok = ayar.get("calisma_klasoru") or "kullanıcının ana klasörü"
         self.yonetici = Ajan(ollama, self.ayar, dinleyici, onay_iste, iptal, gorsel,
                              rol_istemi=YONETICI_ISTEMI.format(kok=kok), arac_filtresi=set(), onek="y")

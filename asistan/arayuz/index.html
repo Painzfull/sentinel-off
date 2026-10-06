@@ -63,6 +63,7 @@
 
     <footer>
       <div class="giris">
+        <div id="ekCubugu" class="ek-cubugu gizli"></div>
         <textarea id="mesaj" rows="1" placeholder="SENTINEL'e bir şey sor ya da bir iş ver…"></textarea>
         <div class="giris-alt">
           <div class="arac-cubugu">
@@ -102,12 +103,16 @@
               </div>
             </div>
           </div>
+          <button id="ekle" class="ek-dugme" title="Dosya ya da görsel ekle (sürükle-bırak ve Ctrl+V ile yapıştırma da olur)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5 12.6 19.9a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
+          </button>
           <button id="gonder" class="gonder" title="Gönder (Enter)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
           </button>
         </div>
       </div>
-      <div class="ipucu">Enter gönderir · Shift+Enter yeni satır · Yerel model hata yapabilir; önemli bilgileri doğrula.</div>
+      <div class="ipucu">Enter gönderir · Shift+Enter yeni satır · Çalışırken de yazabilirsin · Görsel/dosya: 📎, sürükle-bırak, Ctrl+V · Yerel model hata yapabilir; önemli bilgileri doğrula.</div>
+      <div id="birakAlani" class="birak-alani gizli"><div>Dosyaları ya da görselleri buraya bırak</div></div>
     </footer>
    </div>
 

@@ -241,6 +241,18 @@ def test_kur_gecmisi_aramasinda_dogru_arac_onerilir():
     assert not araclar_mod.KUR_GECMIS.search("Türkiye nüfusu 2019 2023")
 
 
+def test_calisirken_gelen_mesaj_sonraki_adimda_modele_gider(tmp_path):
+    sira = [[], [{"role": "user", "content": "EUR'yu da ekle"}]]   # 1. çağrıda boş, 2. çağrıda bir mesaj
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_listele", {"yol": "."})]), Yanit(icerik="İkisi de eklendi.")])
+    a, _ = _ajan(sahte, tmp_path, _ara_mesaj=lambda: [dict(m, _ara=True) for m in (sira.pop(0) if sira else [])])
+    gecmis = [{"role": "user", "content": "dolar grafiği"}]
+    a.calistir(gecmis)
+    ikinci = sahte.gelen[1]
+    ara = [m for m in ikinci if "EUR'yu da ekle" in (m.get("content") or "")]
+    assert ara and ara[0]["content"].startswith("[Kullanıcı sen çalışırken")
+    assert ajan_mod.onceki_turlari_sadele(gecmis)[0]["content"] == "dolar grafiği"   # ara mesaj yeni tur başlatmaz
+
+
 def test_python_grafik_yardimcisi_karta_gider(tmp_path):
     sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("python_calistir", {
         "kod": "grafik('bar', ['A', 'B'], {'Seri': [1, 2.5]}, baslik='Deneme')\nprint('bitti')"})]),

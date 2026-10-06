@@ -120,11 +120,17 @@ def _tahmini_token(m: dict) -> int:
     return n // 3 + (800 if m.get("images") else 0) + 4
 
 
+def _gercek_kullanici(m: dict) -> bool:
+    """Turu başlatan kullanıcı mesajı mı? Gizli yönlendirmeler, araç görselleri ve çalışma sırasında eklenen
+    ara mesajlar (_ara) yeni tur başlatmaz."""
+    return m["role"] == "user" and not (m.get("_gizli") or m.get("_arac_gorseli") or m.get("_ara"))
+
+
 def kisa_bellek(mesajlar: list[dict], son: int) -> list[dict]:
     """Kısa süreli bellek: geçmişi son `son` gerçek kullanıcı mesajından başlatır (0 = kesme yok)."""
     if son <= 0:
         return mesajlar
-    kullanici = [i for i, m in enumerate(mesajlar) if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")]
+    kullanici = [i for i, m in enumerate(mesajlar) if _gercek_kullanici(m)]
     return mesajlar[kullanici[-son]:] if len(kullanici) > son else mesajlar
 
 
@@ -133,7 +139,7 @@ def onceki_turlari_sadele(mesajlar: list[dict]) -> list[dict]:
     Bunlar her yeni turda modele gidince model biçimi taklit ediyordu ("AJAN MODU aktif, görevi belirtin")
     ve bağlam boşa doluyordu (DURUM.md kod incelemesi madde 8). Bu turunkiler korunur."""
     gercek = [i for i, m in enumerate(mesajlar)
-              if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")]
+              if _gercek_kullanici(m)]
     sinir = gercek[-1] if gercek else 0
     return [m for i, m in enumerate(mesajlar)
             if i >= sinir or not (m.get("_gizli") or m.get("_plan") or m.get("_denetim"))]
@@ -141,7 +147,11 @@ def onceki_turlari_sadele(mesajlar: list[dict]) -> list[dict]:
 
 def _modele_uygun(m: dict) -> dict:
     """_gizli, _grafikler gibi uygulama içi işaretler modele gönderilmez."""
-    return {k: v for k, v in m.items() if not k.startswith("_")}
+    temiz = {k: v for k, v in m.items() if not k.startswith("_")}
+    if m.get("_ara"):   # çalışma sürerken gelen mesaj: model bunun ek talimat olduğunu bilsin
+        temiz["content"] = ("[Kullanıcı sen çalışırken bu mesajı ekledi; işine dahil et, gerekirse planı güncelle]\n"
+                            + (m.get("content") or ""))
+    return temiz
 
 
 def baglama_sigdir(mesajlar: list[dict], butce: int) -> list[dict]:
@@ -152,7 +162,7 @@ def baglama_sigdir(mesajlar: list[dict], butce: int) -> list[dict]:
     Kopya döndürür; asıl geçmiş değişmez.
     """
     gercek = [i for i, m in enumerate(mesajlar)
-              if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")]
+              if _gercek_kullanici(m)]
     sinir = gercek[-1] if gercek else 0
     bu_tur = [dict(m) for m in mesajlar[sinir:]]
     gerekli = sum(_tahmini_token(m) for m in bu_tur)
@@ -265,6 +275,7 @@ class Ajan:
         """Araç döngüsü: model araç istedikçe çalıştır, istemeyince (son cevap) dur."""
         durtme, bos_denendi = 0, False
         for adim in range(1, self.max_adim + 1):
+            self._ara_ekle(gecmis)
             y = self._sor(gecmis)
             if not y.arac_cagrilari and PLAN_GEREKSIZ.search(y.icerik or ""):
                 y.icerik = ""   # model plan isteminin ifadesini son cevap diye yazdı: boş cevap gibi ele al
@@ -305,6 +316,12 @@ class Ajan:
         gecmis.append({"role": "user", "content": SINIR_ISTEMI, "_gizli": True})
         gecmis.append(self._sor(gecmis, araclarla=False).asistan_mesaji())
 
+    def _ara_ekle(self, gecmis: list[dict]):
+        """Kullanıcının çalışma sırasında gönderdiği mesajlar (uygulama kuyruğu) bu adımda geçmişe girer."""
+        al = self.ayar.get("_ara_mesaj")
+        for m in (al() if callable(al) else []):
+            gecmis.append(m)
+
     def _ara_adim(self, gecmis: list[dict], istem: str, tur: str, isaret: str) -> str:
         """Araçsız ara adım (plan / denetim): istem gizli kullanıcı mesajı, cevap işaretli asistan mesajı."""
         gecmis.append({"role": "user", "content": istem, "_gizli": True})
@@ -326,7 +343,7 @@ class Ajan:
             planli = False
             if self.ajan_modu:
                 son = next((m.get("content") or "" for m in reversed(gecmis)
-                            if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")), "")
+                            if _gercek_kullanici(m)), "")
                 if not SELAM.match(son.strip()):
                     plan = self._ara_adim(gecmis, PLAN_ISTEMI, "plan", "_plan")
                     planli = True

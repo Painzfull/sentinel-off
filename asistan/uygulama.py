@@ -6,9 +6,11 @@ Python arayüze olayları window.olay({...}) ile iter (cevap parçaları, araç 
 """
 import json
 import queue
+import re
 import threading
 import time
 import webbrowser
+from pathlib import Path
 
 import webview
 
@@ -29,6 +31,8 @@ class Api:
         self._sohbet = sohbetler.yeni()
         self._iptal = threading.Event()
         self._calisiyor = False
+        self._bekleyen: list[dict] = []          # çalışma sırasında gönderilen mesajlar
+        self._bekleyen_kilit = threading.Lock()
         self._onaylar: dict[str, tuple[threading.Event, list]] = {}
         self._izinli: set[str] = set()      # "bu araca hep izin ver" (uygulama kapanana kadar)
         self._onay_adlari: dict[str, str] = {}
@@ -202,18 +206,106 @@ class Api:
         return sohbetler.liste()
 
     # ——— mesaj gönderme ———
-    def gonder(self, metin: str) -> dict:
+    def gonder(self, metin: str, ekler: list | None = None) -> dict:
+        """Mesaj gönderir. Çalışma sürerken gelen mesaj sıraya girer: ajan bir sonraki adımda görür
+        (_ara_mesaj_al); iş o arada biterse sıradakiler yeni tur olarak kendiliğinden çalışır."""
         metin = (metin or "").strip()
-        if not metin or self._calisiyor:
-            return {"hata": "Boş mesaj" if not metin else "Zaten çalışıyor"}
+        if not metin and not ekler:
+            return {"hata": "Boş mesaj"}
         if not self._ayar["model"]:
             return {"hata": "Önce bir model indir (Ayarlar > Modeller)."}
-        self._calisiyor = True
+        try:
+            mesaj = self._mesaj_hazirla(metin, ekler or [])
+        except ValueError as e:
+            return {"hata": str(e)}
+        with self._bekleyen_kilit:
+            if self._calisiyor:
+                self._bekleyen.append(mesaj)
+                return {"sirada": True}
+            self._calisiyor = True
+        self._baslat(mesaj)
+        return {"tamam": True}
+
+    def _baslat(self, mesaj: dict):
         self._iptal.clear()
-        self._sohbet["mesajlar"].append({"role": "user", "content": metin})
+        self._sohbet["mesajlar"].append(mesaj)
         self._sohbet["model"] = self._ayar["model"]
         threading.Thread(target=self._calistir, daemon=True).start()
-        return {"tamam": True}
+
+    def _ara_mesaj_al(self) -> list[dict]:
+        """Ajan her model çağrısından önce sorar: çalışma sırasında gelen mesajlar bu adımda modele gider."""
+        with self._bekleyen_kilit:
+            gelen, self._bekleyen = self._bekleyen, []
+        for m in gelen:
+            m["_ara"] = True
+        if gelen:
+            self._gonder({"tip": "ara_mesaj_alindi", "adet": len(gelen)})
+        return gelen
+
+    def _mesaj_hazirla(self, metin: str, ekler: list) -> dict:
+        """Ekler: görsel (base64) -> modele 'images' (görsel destekli modelde); dosya (yol ya da base64) ->
+        veri/ekler altına kaydedilir, [Ekli dosyalar: ...] ile bildirilir ve onaysız okunur."""
+        import base64
+        import io
+        from PIL import Image
+        gorseller, dosyalar, gosterim = [], [], []
+        for e in ekler[:10]:
+            if e.get("tur") == "gorsel":
+                ham = base64.b64decode(str(e.get("base64", "")).split(",")[-1])
+                img = Image.open(io.BytesIO(ham)).convert("RGB")
+                img.thumbnail((1600, 1600))
+                tampon = io.BytesIO()
+                img.save(tampon, format="JPEG", quality=85)
+                gorseller.append(base64.b64encode(tampon.getvalue()).decode())
+                img.thumbnail((240, 240))
+                kucuk = io.BytesIO()
+                img.save(kucuk, format="JPEG", quality=70)
+                gosterim.append({"tur": "gorsel", "ad": e.get("ad") or "görsel",
+                                 "onizleme": base64.b64encode(kucuk.getvalue()).decode()})
+            else:
+                yol = e.get("yol")
+                if not yol:
+                    klasor = ayarlar.VERI / "ekler" / self._sohbet["id"]
+                    klasor.mkdir(parents=True, exist_ok=True)
+                    ad = re.sub(r'[\\/:*?"<>|]', "_", e.get("ad") or "dosya")
+                    hedef = klasor / ad
+                    n = 1
+                    while hedef.exists():
+                        hedef = klasor / f"{hedef.stem}_{n}{hedef.suffix}"
+                        n += 1
+                    hedef.write_bytes(base64.b64decode(str(e.get("base64", "")).split(",")[-1]))
+                    yol = str(hedef)
+                dosyalar.append(yol)
+                gosterim.append({"tur": "dosya", "ad": e.get("ad") or Path(yol).name})
+        if gorseller:
+            model = self._ayar["model"]
+            yetenek = self._yetenek_onbellek.get(model) or self._ollama.yetenekler(model)
+            if yetenek and "vision" not in yetenek:
+                raise ValueError(f"{model} görsel okuyamıyor. Görsel için qwen3.5:9b, qwen3.5:4b ya da gemma4 seç "
+                                 "(model seçicide 'görsel' yazanlar).")
+        if dosyalar:
+            self._sohbet.setdefault("_ekli", []).extend(dosyalar)
+            metin = (metin + "\n\n" if metin else "") + "[Ekli dosyalar: " + "; ".join(dosyalar) + "]"
+        mesaj = {"role": "user", "content": metin or "Bu görsele bak."}
+        if gorseller:
+            mesaj["images"] = gorseller
+        if gosterim:
+            mesaj["_ekler"] = gosterim
+        return mesaj
+
+    def dosya_sec(self) -> list[dict]:
+        """📎 düğmesi: Windows dosya penceresi (çoklu seçim). Görsellere küçük önizleme eklenir."""
+        import base64
+        tur = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
+        secim = self._pencere.create_file_dialog(tur, allow_multiple=True) or []
+        sonuc = []
+        for yol in list(secim)[:10]:
+            p = Path(yol)
+            if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"):
+                sonuc.append({"tur": "gorsel", "ad": p.name, "base64": base64.b64encode(p.read_bytes()).decode()})
+            else:
+                sonuc.append({"tur": "dosya", "ad": p.name, "yol": str(p)})
+        return sonuc
 
     def _calistir(self):
         model = self._ayar["model"]
@@ -221,6 +313,8 @@ class Api:
             self._yetenek_onbellek[model] = self._ollama.yetenekler(model)
         yetenek = self._yetenek_onbellek[model]
         ayar = dict(self._ayar)
+        ayar["_ekli"] = set(self._sohbet.get("_ekli", []))   # kullanıcının eklediği dosyalar: onaysız okunur
+        ayar["_ara_mesaj"] = self._ara_mesaj_al              # çalışma sırasında gelen mesajlar
         if ayar["vram_oto"] and model in self._sigan_baglam:
             ayar["_baglam_siniri"] = self._sigan_baglam[model]
         if yetenek and "tools" not in yetenek and ayar["araclar"]:
@@ -242,7 +336,6 @@ class Api:
         except Exception as e:
             self._gonder({"tip": "hata", "metin": f"{type(e).__name__}: {e}"})
         finally:
-            self._calisiyor = False
             self._onaylar.clear()
             self._onay_adlari.clear()
             try:
@@ -250,7 +343,21 @@ class Api:
             except OSError:
                 pass
             self._gonder({"tip": "sohbetler", "liste": sohbetler.liste(), "aktif": self._sohbet["id"]})
-            threading.Thread(target=self._vram_uyarla, args=(model,), daemon=True).start()
+            with self._bekleyen_kilit:   # iş bitti ama sırada mesaj var: yeni tur olarak hemen başlat
+                sirada, self._bekleyen = self._bekleyen, []
+                self._calisiyor = bool(sirada)
+            if sirada:
+                birlesik = {"role": "user", "content": "\n\n".join(m["content"] for m in sirada)}
+                gorseller = [g for m in sirada for g in m.get("images", [])]
+                ekler = [e for m in sirada for e in m.get("_ekler", [])]
+                if gorseller:
+                    birlesik["images"] = gorseller
+                if ekler:
+                    birlesik["_ekler"] = ekler
+                self._gonder({"tip": "yeni_tur"})
+                self._baslat(birlesik)
+            else:
+                threading.Thread(target=self._vram_uyarla, args=(model,), daemon=True).start()
 
     def durdur(self):
         self._iptal.set()

@@ -248,12 +248,26 @@ let sonPlanKart = null; // "plan gerekmiyor" kararında kaldırılacak kart
 function enAlta(zorla) {
   if (zorla || akis.scrollHeight - akis.scrollTop - akis.clientHeight < 180) akis.scrollTop = akis.scrollHeight;
 }
-function kullaniciEkle(metin) {
+function kullaniciEkle(metin, ekler = [], sirada = false) {
   $("#bos")?.remove();
-  const t = el("div", "tur kullanici");
-  t.appendChild(el("div", "balon", metin));
+  const t = el("div", "tur kullanici" + (sirada ? " sirada" : ""));
+  if (ekler?.length) {
+    const k = el("div", "balon-ekler");
+    ekler.forEach((e) => {
+      if (e.tur === "gorsel" && e.onizleme) {
+        const i = el("img");
+        i.src = e.onizleme.startsWith("data:") ? e.onizleme : "data:image/jpeg;base64," + e.onizleme;
+        i.title = e.ad || "görsel";
+        k.appendChild(i);
+      } else k.appendChild(el("span", "ek-rozet", "📄 " + (e.ad || "dosya")));
+    });
+    t.appendChild(k);
+  }
+  if (metin) t.appendChild(el("div", "balon", metin));
+  if (sirada) t.appendChild(el("div", "sira-rozet", "sırada · model bir sonraki adımda görecek"));
   akis.appendChild(t);
-  tur = null;
+  if (!sirada) tur = null;   // çalışma sürerken akan tur bozulmasın
+  return t;
 }
 function turAc() {
   if (tur) return tur;
@@ -488,6 +502,8 @@ function isle(o) {
       break;
     }
     case "sohbetler": aktifSohbet = o.aktif; sohbetleriCiz(o.liste); break;
+    case "ara_mesaj_alindi": araMesajIletildi(false); break;   // ajan çalışırken gelen mesajı aldı
+    case "yeni_tur": araMesajIletildi(true); break;            // iş bitmişti: sıradakiler yeni tur olarak başladı
     case "indirme": indirmeGuncelle(o); break;
     case "indirme_bitti": indirmeBitti(o); break;
   }
@@ -505,16 +521,112 @@ function onerileriBagla() {
 
 async function gonder() {
   const metin = kutu.value.trim();
-  if (!metin || calisiyor) return;
-  kullaniciEkle(metin);
+  if (!metin && !ekler.length) return;
+  const gidecek = ekler.map(({ tur: t, ad, base64, yol }) => ({ tur: t, ad, base64, yol }));
+  const gosterim = ekler.map((e) => ({ tur: e.tur, ad: e.ad, onizleme: e.onizleme }));
+  ekler = []; eklerCiz();
+  kutu.value = ""; kutu.style.height = "auto";
+  if (calisiyor) {   // çalışırken: mesaj sıraya girer, ajan bir sonraki adımda görür
+    const balon = kullaniciEkle(metin, gosterim, true);
+    enAlta(true);
+    const r = await api.gonder(metin, gidecek);
+    if (r.hata) { balon.querySelector(".sira-rozet")?.remove(); balon.appendChild(el("div", "hata-kutu", r.hata)); }
+    return;
+  }
+  kullaniciEkle(metin, gosterim);
   turAc();
   calisiyor = true;
   gonderBtn.classList.add("durdur"); gonderBtn.title = "Durdur";
-  kutu.value = ""; kutu.style.height = "auto";
+  kutu.placeholder = "Çalışırken de yazabilirsin; mesajın bir sonraki adımda iletilir…";
   enAlta(true);
-  const r = await api.gonder(metin);
+  const r = await api.gonder(metin, gidecek);
   if (r.hata) { tur.kap.appendChild(el("div", "hata-kutu", r.hata)); calismaBitti(); }
 }
+
+function araMesajIletildi(yeniTur) {
+  $$(".tur.kullanici.sirada").forEach((b) => {
+    b.classList.remove("sirada");
+    const r = b.querySelector(".sira-rozet");
+    if (r) { r.textContent = "iletildi ✓"; r.classList.add("iletildi"); setTimeout(() => r.remove(), 2500); }
+  });
+  if (yeniTur) {
+    turAc(); calisiyor = true;
+    gonderBtn.classList.add("durdur"); gonderBtn.title = "Durdur";
+    kutu.placeholder = "Çalışırken de yazabilirsin; mesajın bir sonraki adımda iletilir…";
+    return;
+  }
+  if (disTur) return;   // çoklu ajan şeridi içinde: akışa dokunma
+  // ajanın bundan sonraki çıktısı yeni mesajın altında aksın; açık araç kartları eşleşmeye devam etsin
+  const eski = tur;
+  parcalariKapat();
+  tur = null;
+  const t = turAc();
+  if (eski) Object.assign(t.kartlar, eski.kartlar);
+}
+
+// ——— ekler: 📎, sürükle-bırak, Ctrl+V ———
+let ekler = [];   // {tur: gorsel|dosya, ad, base64?, yol?, onizleme?}
+const EK_SINIR = 20 * 1024 * 1024;
+function eklerCiz() {
+  const k = $("#ekCubugu");
+  k.innerHTML = "";
+  k.classList.toggle("gizli", !ekler.length);
+  ekler.forEach((e, i) => {
+    const o = el("div", "ek");
+    if (e.tur === "gorsel") { const im = el("img"); im.src = e.onizleme; o.appendChild(im); }
+    else o.appendChild(el("span", "ek-simge", "📄"));
+    o.appendChild(el("span", "ek-ad", e.ad));
+    const x = el("button", "ek-sil", "✕");
+    x.title = "Kaldır";
+    x.onclick = () => { ekler.splice(i, 1); eklerCiz(); };
+    o.appendChild(x);
+    k.appendChild(o);
+  });
+  const secili = sonModeller.find((m) => m.ad === ayar.model);
+  if (ekler.some((e) => e.tur === "gorsel") && secili?.yetenek && !secili.yetenek.includes("vision"))
+    k.appendChild(el("div", "ek-uyari", `⚠ ${secili.ad} görsel okuyamıyor; model seçiciden "görsel" yazan bir model seç (ör. qwen3.5:9b).`));
+}
+function dosyaOku(f) {
+  return new Promise((tamam) => {
+    if (f.size > EK_SINIR) { bildirim(`${f.name || "dosya"} 20 MB'tan büyük; eklenmedi.`); return tamam(null); }
+    const r = new FileReader();
+    const gorsel = (f.type || "").startsWith("image/");
+    r.onload = () => tamam({ tur: gorsel ? "gorsel" : "dosya", ad: f.name || (gorsel ? "yapıştırılan-görsel.png" : "dosya"),
+                             base64: r.result, onizleme: gorsel ? r.result : null });
+    r.onerror = () => tamam(null);
+    r.readAsDataURL(f);
+  });
+}
+async function dosyalariEkle(liste) {
+  for (const f of liste) { const e = await dosyaOku(f); if (e && ekler.length < 10) ekler.push(e); }
+  eklerCiz();
+  kutu.focus();
+}
+kutu.addEventListener("paste", (ev) => {
+  const dosyalar = [...(ev.clipboardData?.files || [])];
+  if (dosyalar.length) { ev.preventDefault(); dosyalariEkle(dosyalar); }
+});
+let surukleSayac = 0;
+document.addEventListener("dragenter", (ev) => {
+  if (![...(ev.dataTransfer?.types || [])].includes("Files")) return;
+  surukleSayac++; $("#birakAlani").classList.remove("gizli");
+});
+document.addEventListener("dragleave", () => { if (--surukleSayac <= 0) { surukleSayac = 0; $("#birakAlani").classList.add("gizli"); } });
+document.addEventListener("dragover", (ev) => { if ([...(ev.dataTransfer?.types || [])].includes("Files")) ev.preventDefault(); });
+document.addEventListener("drop", (ev) => {
+  ev.preventDefault();
+  surukleSayac = 0; $("#birakAlani").classList.add("gizli");
+  const dosyalar = [...(ev.dataTransfer?.files || [])];
+  if (dosyalar.length) dosyalariEkle(dosyalar);
+});
+$("#ekle").onclick = async () => {
+  const secilen = await api.dosya_sec();
+  (secilen || []).forEach((e) => {
+    if (e.tur === "gorsel") e.onizleme = "data:image/*;base64," + e.base64;
+    if (ekler.length < 10) ekler.push(e);
+  });
+  eklerCiz();
+};
 function calismaBitti() {
   calisiyor = false;
   asama = null;
@@ -523,6 +635,7 @@ function calismaBitti() {
   if (disTur) { tur = disTur; disTur = null; }
   tur = null;
   gonderBtn.classList.remove("durdur"); gonderBtn.title = "Gönder (Enter)";
+  kutu.placeholder = "SENTINEL'e bir şey sor ya da bir iş ver…";
   kutu.focus();
 }
 
@@ -588,7 +701,10 @@ function sohbetiCiz(s) {
   grafikleriTemizle();
   tur = null;
   for (const m of s.mesajlar) {
-    if (m.role === "user") { if (!m._gizli && !m._arac_gorseli) kullaniciEkle(m.content); continue; }
+    if (m.role === "user") {
+      if (!m._gizli && !m._arac_gorseli) kullaniciEkle((m.content || "").replace(/\s*\[Ekli dosyalar: [^\]]*\]\s*$/, ""), m._ekler || []);
+      continue;
+    }
     if (m.role === "assistant") {
       if (m._plan || m._denetim) { asamaAc(m._plan ? "plan" : "denetim", m.content || "-"); continue; }
       if (m._coklu) { m._coklu.forEach((r, i) => seritAc(i + 1, r.rol, r.ad, r.gorev, r.rapor)); continue; }
