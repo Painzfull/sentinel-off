@@ -595,7 +595,14 @@ async function sistemOlc() {
   $("#tModel").textContent = mTop ? `${mVram.toFixed(1)} VRAM` + (mRam > 0.05 ? ` + ${mRam.toFixed(1)} RAM` : "") : "yüklü değil";
   $("#tModel").title = mTop ? `Model ekran kartında ${mVram.toFixed(2)} GB, RAM'de ${mRam.toFixed(2)} GB. Diğer uygulamalar: ${Math.max(0, g.vram_gb - mVram).toFixed(2)} GB VRAM` : "";
   sicaklikCiz("#sGpu", g.sicaklik, g.ad ? null : "NVIDIA kartı yok");
-  sicaklikCiz("#sCpu", s.cpu_sicaklik, s.cpu_sicaklik_destek === false ? "Bu bilgisayar Windows'a işlemci sıcaklığı vermiyor" : null);
+  // işlemci: LibreHardwareMonitor görevi (sensor.py) çalışıyorsa paket sıcaklığı + güç; kurulmamışsa kurulum düğmesi
+  const cpuYok = s.sensor === "kurulu_degil" ? "Sıcaklık için sensör kurulmalı"
+               : s.sensor === "kurulu" ? "Sensör başlatılıyor…"
+               : s.cpu_sicaklik_destek === false ? "Bu bilgisayar Windows'a işlemci sıcaklığı vermiyor" : null;
+  sicaklikCiz("#sCpu", s.cpu_sicaklik, cpuYok);
+  $("#sCpu small").textContent = s.cpu_w != null ? `İşlemci · ${Math.round(s.cpu_w)} W` : "İşlemci";
+  $("#sCpu").title = s.cpu_cekirdek_enb_c != null ? `Paket ${sayi(s.cpu_sicaklik, 0)} °C · en sıcak çekirdek ${sayi(s.cpu_cekirdek_enb_c, 0)} °C · paket gücü ${sayi(s.cpu_w)} W (LibreHardwareMonitor)` : "";
+  $("#sensorKur").classList.toggle("gizli", s.sensor !== "kurulu_degil");
   $("#tGuc").textContent = g.guc_w != null ? `${Math.round(g.guc_w)} W` : "–";
   $("#tHiz").textContent = sonHiz != null ? `${sonHiz} t/s` : "–";
   $("#gpuAdi").textContent = g.ad || "NVIDIA ekran kartı bulunamadı";
@@ -635,6 +642,13 @@ function sicaklikCiz(id, derece, yokMetni) {
   e.querySelector(".ince div").style.width = Math.min(100, derece) + "%";
   if (derece >= 85) e.classList.add("sicak"); else if (derece >= 70) e.classList.add("ilik");
 }
+$("#sensorKur").onclick = async () => {
+  const b = $("#sensorKur");
+  b.disabled = true; b.textContent = "Windows onayı bekleniyor…";
+  const r = await api.sensor_kur();
+  b.disabled = false; b.textContent = "Sensörü kur";
+  if (!r.tamam) bildirim("Sensör kurulamadı ya da onay verilmedi.");
+};
 $("#bosalt").onclick = async () => { const b = $("#bosalt"); b.disabled = true; b.textContent = "Boşaltılıyor…"; await api.bellegi_bosalt(); b.textContent = "VRAM'i boşalt"; b.disabled = false; };
 function grafikCiz() {
   const c = $("#grafik"), x = c.getContext("2d");

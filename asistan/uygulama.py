@@ -12,7 +12,7 @@ import webbrowser
 
 import webview
 
-from asistan import ajan as ajan_mod, ayarlar, bellek, coklu, sistem, sohbetler
+from asistan import ajan as ajan_mod, ayarlar, bellek, coklu, sensor, sistem, sohbetler
 from asistan import tam_ekran as tam_ekran_mod
 from asistan.llm import Durduruldu, ModelHatasi, Ollama
 
@@ -69,6 +69,8 @@ class Api:
                 "bellek": bellek.kayitlar(), "profiller": ayarlar.PROFILLER}
 
     def ollama_hazirla(self) -> dict:
+        if sensor.durum() == "kurulu":   # işlemci sıcaklığı görevi (onaysız başlar; kurulum sensor_kur)
+            threading.Thread(target=sensor.baslat, daemon=True).start()
         if not self._ollama.baslat():
             return {"hata": "Ollama başlatılamadı. ollama/ klasörü eksik olabilir; baslat.bat'ı yeniden çalıştır."}
         sonuc = self.modeller()
@@ -338,8 +340,13 @@ class Api:
         if str(adres).startswith(("http://", "https://")):
             webbrowser.open(adres)
 
+    def sensor_kur(self) -> dict:
+        """İşlemci sıcaklığı görevini bir kez kurar (Windows yönetici onayı ister)."""
+        return {"tamam": sensor.kur(), "durum": sensor.durum()}
+
     def _kapaniyor(self):
         self._iptal.set()
+        sensor.durdur()
         self._ollama.kapat()
 
 

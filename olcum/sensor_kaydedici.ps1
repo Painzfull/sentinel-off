@@ -1,8 +1,11 @@
-# Yönetici yetkisiyle çalışır (PawnIO sürücüsü): işlemci/anakart sensörlerini saniyede bir JSON satırı olarak yazar.
-# Durdurmak için -Dur ile verilen dosyayı oluştur. model_olc.py bu dosyanın son satırını okur.
-param([Parameter(Mandatory)][string]$Cikti, [Parameter(Mandatory)][string]$Dur)
+# Yönetici yetkisiyle çalışır (PawnIO sürücüsü): işlemci/anakart sensörlerini saniyede bir okur.
+#   -Son    : son okuma bu dosyaya yazılır (üzerine; SENTINEL sistem paneli okur, dosya büyümez)
+#   -Cikti  : her okuma bu dosyaya satır olarak eklenir (ölçüm geçmişi; model_olc.py okur)
+#   -Dur    : bu dosya oluşturulunca durur
+# SENTINEL bunu "SENTINEL Sensor" zamanlanmış göreviyle başlatır (sistem.py); ölçümde elle başlatılır (DURUM.md).
+param([string]$Cikti = "", [string]$Son = "", [Parameter(Mandatory)][string]$Dur)
 $ErrorActionPreference = "Stop"
-$gunluk = "$Cikti.hata.txt"
+$gunluk = if ($Cikti) { "$Cikti.hata.txt" } else { "$Son.hata.txt" }
 try {
     [Reflection.Assembly]::LoadFrom("$PSScriptRoot\lhm\LibreHardwareMonitorLib.dll") | Out-Null
     $c = New-Object LibreHardwareMonitor.Hardware.Computer
@@ -23,7 +26,12 @@ try {
                 }
             }
         }
-        [IO.File]::AppendAllText($Cikti, ($o | ConvertTo-Json -Compress) + "`n", [Text.Encoding]::UTF8)
+        $satir = ($o | ConvertTo-Json -Compress)
+        if ($Cikti) { [IO.File]::AppendAllText($Cikti, $satir + "`n", [Text.Encoding]::UTF8) }
+        if ($Son) {
+            [IO.File]::WriteAllText("$Son.tmp", $satir, [Text.Encoding]::UTF8)
+            Move-Item -Force "$Son.tmp" $Son
+        }
         Start-Sleep -Milliseconds 1000
     }
     $c.Close()

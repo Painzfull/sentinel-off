@@ -128,7 +128,24 @@ def olculen(model: str, is_parcacigi: int) -> dict | None:
 
 
 def olcum(ollama_adresi: str) -> dict:
+    from asistan import sensor
     ram = psutil.virtual_memory()
+    s = sensor.son()   # LibreHardwareMonitor görevi çalışıyorsa işlemci sıcaklığı ve gücü oradan
     return {"cpu": psutil.cpu_percent(interval=None), "ram_gb": round(ram.used / 2**30, 1),
             "ram_toplam_gb": round(ram.total / 2**30, 1), "gpu": _gpu(), "modeller": _modeller(ollama_adresi),
-            "cpu_sicaklik": _cpu_sicaklik["deger"], "cpu_sicaklik_destek": _cpu_sicaklik["destek"]}
+            "cpu_sicaklik": s["paket_c"] if s else _cpu_sicaklik["deger"],
+            "cpu_sicaklik_destek": True if s else _cpu_sicaklik["destek"],
+            "cpu_cekirdek_enb_c": s and s["cekirdek_enb_c"], "cpu_w": s and s["paket_w"],
+            "sensor": "calisiyor" if s else _sensor_durum()}
+
+
+_sensor_onbellek: tuple[float, str] = (0.0, "")
+
+
+def _sensor_durum() -> str:
+    """schtasks sorgusu ~100 ms: 10 sn önbellek (panel saniyede bir sorar)."""
+    global _sensor_onbellek
+    from asistan import sensor
+    if time.monotonic() - _sensor_onbellek[0] > 10:
+        _sensor_onbellek = (time.monotonic(), sensor.durum())
+    return _sensor_onbellek[1]
