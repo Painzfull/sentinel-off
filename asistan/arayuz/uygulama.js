@@ -62,10 +62,36 @@ if (window.Chart) {
   Chart.defaults.font.family = getComputedStyle(document.documentElement).getPropertyValue("--yazi") || "Segoe UI";
   Chart.defaults.animation.duration = 900;
 }
+// Modellerin sık JSON hataları: eksik kapanış parantezi, sondaki virgül, fazladan kapanış. Dize içine dokunmadan onarır.
+function jsonOnar(metin) {
+  let cikti = "", dizede = false, kacis = false;
+  const yigin = [];
+  for (const c of metin.trim()) {
+    if (dizede) {
+      cikti += c;
+      if (kacis) kacis = false; else if (c === "\\") kacis = true; else if (c === '"') dizede = false;
+      continue;
+    }
+    if (c === '"') { dizede = true; cikti += c; continue; }
+    if (c === "{" || c === "[") { yigin.push(c === "{" ? "}" : "]"); cikti += c; continue; }
+    if (c === "}" || c === "]") {
+      if (yigin[yigin.length - 1] !== c) continue;   // eşi olmayan kapanış: at
+      yigin.pop();
+      cikti = cikti.replace(/,\s*$/, "") + c;        // "...,}" -> "...}"
+      continue;
+    }
+    cikti += c;
+  }
+  if (dizede) cikti += '"';
+  cikti = cikti.replace(/,\s*$/, "");
+  while (yigin.length) cikti += yigin.pop();
+  return cikti;
+}
 function grafikKur(pre, metin) {
   let ayar;
   try {
-    ayar = JSON.parse(metin);
+    try { ayar = JSON.parse(metin); } catch (_) { ayar = JSON.parse(jsonOnar(metin)); }
+    if (ayar.type === "line" && (ayar.data?.labels?.length || 0) <= 1) ayar.type = "bar";   // tek nokta çizgide görünmez
     if (!GRAFIK_TURLERI.includes(ayar.type)) throw new Error(`desteklenmeyen tür: ${ayar.type}`);
     const ds = ayar.data?.datasets;
     if (!Array.isArray(ds) || !ds.length || ds.length > 20) throw new Error("datasets 1-20 seri olmalı");
@@ -110,6 +136,7 @@ document.addEventListener("click", (e) => {
 const akis = $("#akis");
 let tur = null;   // aktif asistan turu
 let asama = null; // aktif plan/denetim kartı
+let sonPlanKart = null; // "plan gerekmiyor" kararında kaldırılacak kart
 
 function enAlta(zorla) {
   if (zorla || akis.scrollHeight - akis.scrollTop - akis.clientHeight < 180) akis.scrollTop = akis.scrollHeight;
@@ -197,6 +224,7 @@ function asamaAc(tip, metin) {
   kap.append(ust, metinEl);
   t.kap.appendChild(kap);
   asama = { tip, kap, metinEl, metin: metin || "" };
+  if (tip === "plan") sonPlanKart = kap;
   if (metin) asamaBitir();
   enAlta();
 }
@@ -274,7 +302,12 @@ function kartOlustur(id, ad, arg) {
   enAlta();
   return k;
 }
-function kartBitir(k, basarili, sonuc, gorsel, sure) {
+function kartBitir(k, basarili, sonuc, gorsel, sure, grafikler) {
+  if (grafikler?.length) {   // araç (python grafik(), doviz_gecmis) grafik üretti: kartın altına, açık çiz
+    const kap = el("div", "md arac-grafik");
+    grafikler.slice(0, 5).forEach((gr) => { const pre = el("pre"); kap.appendChild(pre); grafikKur(pre, JSON.stringify(gr)); });
+    k.after(kap);
+  }
   k.classList.add(basarili ? "tamam" : "basarisiz");
   k.querySelector(".onay")?.remove();
   k.classList.remove("onay-bekliyor");
@@ -321,13 +354,14 @@ function isle(o) {
       if (asama) { asama.metin += o.metin; if (!(asama.tip === "plan" && ayar.mod === "coklu")) metinCiz(); }
       break;
     case "plan_bitti": if (o.coklu_plan) cokluPlanCiz(o.coklu_plan); else asamaBitir(); break;
+    case "plan_atlandi": sonPlanKart?.remove(); sonPlanKart = null; break;   // model "plan gerekmiyor" dedi
     case "denetim_bitti": asamaBitir(); break;
     case "alt_ajan_basladi": seritAc(o.no, o.rol, o.ad, o.gorev); break;
     case "alt_ajan_bitti": seritKapat(o.no); break;
     case "adim_sonu": parcalariKapat(); break;
     case "arac_basladi": kartOlustur(o.id, o.ad, o.argumanlar); break;
     case "onay": onayGoster(o.id, o.ad, o.ozet); break;
-    case "arac_bitti": { const k = tur?.kartlar[o.id]; if (k) kartBitir(k, o.basarili, o.sonuc, o.gorsel, o.sure_sn); break; }
+    case "arac_bitti": { const k = tur?.kartlar[o.id]; if (k) kartBitir(k, o.basarili, o.sonuc, o.gorsel, o.sure_sn, o.grafikler); break; }
     case "bilgi": turAc().kap.appendChild(el("div", "not", o.metin)); break;
     case "vram": bildirim(o.metin); break;
     case "hata": parcalariKapat(); turAc().kap.appendChild(el("div", "hata-kutu", o.metin)); calismaBitti(); break;
@@ -460,7 +494,7 @@ function sohbetiCiz(s) {
       });
     } else if (m.role === "tool") {
       const k = tur?.bekleyenKartlar.shift();
-      if (k) kartBitir(k, !m.content.startsWith('{"hata"'), m.content, null, null);
+      if (k) kartBitir(k, !m.content.startsWith('{"hata"'), m.content, null, null, m._grafikler);
     }
   }
   parcalariKapat();

@@ -174,11 +174,97 @@ class _MetinCikarici(HTMLParser):
 
 
 from asistan.akademik import makale_ara      # noqa: E402  (araç fonksiyonları)
-from asistan.piyasa import altin_doviz       # noqa: E402
+from asistan.piyasa import altin_doviz, doviz_gecmis  # noqa: E402
 from asistan.web import pdf_metni, sayfa_oku  # noqa: E402
 
 PYTHON_ZAMAN_ASIMI = 120
 PDF_BOLUM = 6000   # PDF'den bir okumada dönen karakter
+GRAFIK_IPUCU = ("Grafik kullanıcıya araç kartında gösterildi. Cevabında grafiği tekrar yazma; ne gösterdiğini kısaca "
+                "yorumla ve verinin kaynağını belirt.")
+GRAFIK_TURLERI = ["line", "bar", "pie", "doughnut", "radar", "scatter"]
+GRAFIK_SEMA = {
+    "type": "object",
+    "properties": {
+        "tur": {"type": "string", "enum": GRAFIK_TURLERI,
+                "description": "line (zamanla değişim), bar (karşılaştırma), pie/doughnut (pay), radar, scatter"},
+        "baslik": {"type": "string", "description": "Grafik başlığı"},
+        "etiketler": {"type": "array", "items": {"type": "string"},
+                      "description": "X ekseni ya da dilim adları, ör. [\"2020\", \"2021\", \"2022\"]"},
+        "seriler": {"type": "array", "description": "Her seri: ad + etiket sayısı kadar değer",
+                    "items": {"type": "object", "required": ["ad", "degerler"],
+                              "properties": {"ad": {"type": "string"},
+                                             "degerler": {"type": "array", "items": {"type": "number"}}}}},
+        "kaynak": {"type": "string", "description": "Verinin kaynağı (site/kurum, yıl); örnekse 'örnek veri'"},
+        "y_baslik": {"type": "string", "description": "Y ekseni adı ve birimi, ör. 'Nüfus (milyon)'"},
+    },
+    "required": ["tur", "etiketler", "seriler", "kaynak"],
+}
+
+
+def _sayiya(x) -> float | None:
+    if x is None or isinstance(x, (int, float)):
+        return x
+    s = str(x).strip().replace(" ", "").replace("_", "")
+    if s.count(",") == 1 and s.count(".") != 1:   # "83,4" (Türkçe ondalık)
+        s = s.replace(",", ".")
+    s = s.replace(",", "")                         # "83,400,000" (binlik)
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def grafik_ciz(tur: str, etiketler, seriler, kaynak: str = "", baslik: str = "", y_baslik: str = "") -> dict:
+    """grafik_ciz aracı: Chart.js ayarı üretir (arayüz araç kartının altında çizer). Hatalar modele açıklanır."""
+    if isinstance(seriler, str):
+        seriler = json.loads(seriler)
+    if isinstance(etiketler, str):
+        etiketler = json.loads(etiketler) if etiketler.strip().startswith("[") else [e.strip() for e in etiketler.split(",")]
+    if isinstance(seriler, dict):   # {"Türkiye": [...], ...} biçimi de kabul
+        seriler = [{"ad": k, "degerler": v} for k, v in seriler.items()]
+    if tur not in GRAFIK_TURLERI:
+        return {"hata": f"tur şunlardan biri olmalı: {', '.join(GRAFIK_TURLERI)}"}
+    if not etiketler or not seriler:
+        return {"hata": "etiketler ve en az bir seri gerekli."}
+    ds = []
+    for s in seriler[:20]:
+        degerler = [_sayiya(v) for v in (s.get("degerler") or s.get("data") or [])]
+        if len(degerler) != len(etiketler):
+            return {"hata": f"'{s.get('ad')}' serisinde {len(degerler)} değer var, {len(etiketler)} etiket var; "
+                            "her seride etiket sayısı kadar değer olmalı."}
+        ds.append({"label": str(s.get("ad") or "Değer"), "data": degerler})
+    alt = f"Kaynak: {kaynak}" if kaynak else ""
+    ayar = {"type": tur, "data": {"labels": [str(e) for e in etiketler], "datasets": ds},
+            "options": {"plugins": {"title": {"display": bool(baslik), "text": baslik},
+                                    "subtitle": {"display": bool(alt), "text": alt}}}}
+    if y_baslik and tur in ("line", "bar", "scatter"):
+        ayar["options"]["scales"] = {"y": {"title": {"display": True, "text": y_baslik}}}
+    return {"grafikler": [ayar], "seri": [d["label"] for d in ds], "nokta": len(etiketler), "ipucu": GRAFIK_IPUCU}
+# python_calistir her betiğin başına ekler: pencere açmadan matplotlib + sohbette çizilen grafik yardımcısı
+PY_ON_EK = r'''import matplotlib
+matplotlib.use("Agg")
+
+
+def grafik(tur, etiketler, seriler, baslik="", y_baslik="", x_baslik=""):
+    """Sohbette etkileşimli grafik (Chart.js). tur: line|bar|pie|doughnut|radar|scatter.
+    etiketler: x ekseni/dilim adları. seriler: {"Seri adı": [değerler]} ya da tek liste."""
+    import json as _json
+    if not isinstance(seriler, dict):
+        seriler = {baslik or "Değer": list(seriler)}
+    def _sayi(x):
+        try:
+            return None if x is None else float(x)
+        except (TypeError, ValueError):
+            return None
+    ds = [{"label": str(ad), "data": [_sayi(v) for v in deg]} for ad, deg in seriler.items()]
+    ayar = {"type": tur, "data": {"labels": [str(e) for e in etiketler], "datasets": ds}, "options": {"plugins": {}}}
+    if baslik:
+        ayar["options"]["plugins"]["title"] = {"display": True, "text": str(baslik)}
+    if (x_baslik or y_baslik) and tur in ("line", "bar", "scatter"):
+        ayar["options"]["scales"] = {"x": {"title": {"display": bool(x_baslik), "text": str(x_baslik)}},
+                                     "y": {"title": {"display": bool(y_baslik), "text": str(y_baslik)}}}
+    print("```grafik\n" + _json.dumps(ayar, ensure_ascii=False) + "\n```")
+'''
 
 
 # ——— dosya ve bilgisayar ———
@@ -319,9 +405,8 @@ class Araclar:
         if not py:
             return {"hata": "Python bulunamadı."}
         once = {x.name for x in self.kok.iterdir()} if self.kok.is_dir() else set()
-        on_ek = "import matplotlib\nmatplotlib.use('Agg')\n"   # pencere açmadan grafik kaydet
         with tempfile.NamedTemporaryFile("w", suffix=".py", delete=False, encoding="utf-8") as f:
-            f.write(on_ek + kod)
+            f.write(PY_ON_EK + kod)
             betik = f.name
         try:
             kod_, out, err, neden = _surec_calistir([py, "-X", "utf8", betik], self.kok, PYTHON_ZAMAN_ASIMI, self.iptal)
@@ -333,7 +418,17 @@ class Araclar:
             return {"hata": f"Kod {PYTHON_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu.",
                     "cikti": _kisalt(out.strip()[-3000:], 3000)}
         yeni = sorted({x.name for x in self.kok.iterdir()} - once) if self.kok.is_dir() else []
+        grafikler = []   # grafik(...) yardımcısının çıktısı: arayüz araç kartında çizer
+        for blok in re.findall(r"```grafik\s*\n(.*?)\n```", out, re.S)[:5]:
+            try:
+                grafikler.append(json.loads(blok))
+            except ValueError:
+                pass
+        out = re.sub(r"```grafik\s*\n.*?\n```", "[grafik üretildi]", out, flags=re.S)
         cevap = {"cikis_kodu": kod_, "cikti": _kisalt(out.strip() or "(çıktı yok)", 5000)}
+        if grafikler:
+            cevap["grafikler"] = grafikler
+            cevap["ipucu"] = GRAFIK_IPUCU
         if err.strip():
             cevap["hata_cikti"] = _kisalt(err.strip()[-3000:], 3000)
         if yeni:
@@ -419,6 +514,13 @@ class Araclar:
                      "(Altınkaynak). Altın ya da kur sorulunca web_ara yerine BUNU kullan.",
                      _sema([], tur=("string", "altin | doviz | hepsi (varsayılan)"), ara=("string", "Süzgeç, ör. gram, çeyrek, USD")),
                      altin_doviz),
+                Arac("doviz_gecmis", "GEÇMİŞ döviz kurları (gün gün, Avrupa Merkez Bankası): ör. son 30 günün USD/TL ve "
+                     "EUR/TL kuru. Kur grafiği ya da geçmiş/değişim sorulunca BUNU kullan; sonuçta grafiğe hazır JSON var.",
+                     _sema([], kodlar=("string", "Virgülle para birimleri, ör. USD,EUR (varsayılan USD)"),
+                           hedef=("string", "Karşılık para birimi (varsayılan TRY)"),
+                           gun=("integer", "Kaç gün geriye (varsayılan 30)"),
+                           aralik=("integer", "Kaç günde bir nokta (varsayılan 1; ör. 5 = beş günde bir)")),
+                     doviz_gecmis),
                 Arac("makale_ara", "Bilimsel makale/literatür araması: başlık, yazar, yıl, dergi, atıf sayısı, özet, DOI. "
                      "Literatür taraması ve kaynaklı özet için kullan. Sorguyu İngilizce anahtar kelimelerle yaz.",
                      _sema(["sorgu"], sorgu=("string", "İngilizce anahtar kelimeler"),
@@ -427,6 +529,10 @@ class Araclar:
                      makale_ara),
             ]
         a += [
+            Arac("grafik_ciz", "Sohbette etkileşimli grafik çizer (her tür veri: fiyat, nüfus, not, ölçüm, karşılaştırma). "
+                 "Önce veriyi araçlarla bul ya da hesapla, sonra BUNU çağır; grafik kullanıcıya hemen gösterilir. "
+                 "Değerleri yalnızca araç sonuçlarından al; bulamadıysan kaynak='örnek veri' yaz.",
+                 GRAFIK_SEMA, grafik_ciz),
             Arac("dosya_listele", "Bir klasördeki dosya ve klasörleri listeler.",
                  _sema([], yol=("string", "Klasör yolu (göreli ya da mutlak; varsayılan çalışma klasörü)"),
                        derinlik=("integer", "Alt klasör derinliği (1-4)")),
@@ -440,7 +546,8 @@ class Araclar:
                  _sema(["yol", "aranan"], yol=("string", "PDF yolu"), aranan=("string", "Aranacak kelime ya da regex")),
                  self.pdf_ara, self._onay_okuma),
             Arac("python_calistir", "Python kodu çalıştırır: hesap, veri analizi (pandas, numpy, scipy, statsmodels, scikit-learn), "
-                 "grafik (matplotlib/seaborn, plt.savefig ile kaydet), Excel/CSV okuma, kod deneme. print ile sonucu yazdır.",
+                 "Excel/CSV okuma, kod deneme. print ile sonucu yazdır. Grafik için grafik_ciz aracını kullan "
+                 "(kodun içinden gerekirse grafik(tur, etiketler, {'Seri': [değerler]}) fonksiyonu da var).",
                  _sema(["kod"], kod=("string", "Çalıştırılacak tam Python kodu")),
                  self.python_calistir, lambda kod, **_: f"Python kodu çalıştırmak istiyor ({self.kok}):\n\n{kod[:2500]}"),
             Arac("dosya_ara", "Klasörde dosya adında ve içeriğinde metin/regex arar.",
@@ -493,15 +600,21 @@ def _boyut(b: int) -> str:
     return f"{b:.1f} TB"
 
 
-def calistir(arac: Arac, argumanlar: dict) -> tuple[str | Gorsel, bool]:
-    """(modele dönecek sonuç, başarılı mı). Hata döngüyü kırmaz: modele {"hata": ...} olarak döner."""
+def calistir(arac: Arac, argumanlar: dict) -> tuple[str | Gorsel, bool, list | None]:
+    """(modele dönecek sonuç, başarılı mı, grafikler). Hata döngüyü kırmaz: modele {"hata": ...} olarak döner.
+    Sonuçtaki "grafikler" (Chart.js JSON) ayrılır: arayüz araç kartında çizer, modele yalnız kısa not gider
+    (büyük JSON bağlamı doldurmasın, kısaltmada bozulmasın)."""
     try:
         sonuc = arac.fonk(**{k: v for k, v in argumanlar.items() if not k.startswith("_")})
         if isinstance(sonuc, Gorsel):
-            return sonuc, True
+            return sonuc, True, None
+        grafikler = None
+        if isinstance(sonuc, dict) and sonuc.get("grafikler"):
+            grafikler = sonuc.pop("grafikler")
+            sonuc["grafik"] = f"{len(grafikler)} grafik kullanıcıya araç kartında gösterildi"
         metin = sonuc if isinstance(sonuc, str) else json.dumps(sonuc, ensure_ascii=False)
-        return _kisalt(metin, CIKTI_SINIRI + 500), not (isinstance(sonuc, dict) and "hata" in sonuc)
+        return _kisalt(metin, CIKTI_SINIRI + 500), not (isinstance(sonuc, dict) and "hata" in sonuc), grafikler
     except TypeError as e:
-        return json.dumps({"hata": f"Yanlış parametre: {e}"}, ensure_ascii=False), False
+        return json.dumps({"hata": f"Yanlış parametre: {e}"}, ensure_ascii=False), False, None
     except Exception as e:
-        return json.dumps({"hata": f"{type(e).__name__}: {e}"}, ensure_ascii=False), False
+        return json.dumps({"hata": f"{type(e).__name__}: {e}"}, ensure_ascii=False), False, None

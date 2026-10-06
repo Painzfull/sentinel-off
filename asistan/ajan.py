@@ -24,9 +24,14 @@ from asistan.llm import Durduruldu, Ollama
 _AJAN_SAYACI = itertools.count(1)
 # Arayüz ```grafik bloğunu Chart.js ile animasyonlu/etkileşimli çizer (uygulama.js grafikKur). Yalnız JSON veri.
 GRAFIK_ISTEMI = (
-    "\nGRAFİK: Kullanıcı grafik/çizelge isterse cevabına ```grafik kod bloğu koy; arayüz onu etkileşimli çizer. "
-    "Blokta YALNIZ geçerli JSON olsun (yorum, işlev, değişken yok), Chart.js biçiminde. Türler: line, bar, pie, "
-    "doughnut, radar, polarArea, scatter, bubble. Örnek:\n"
+    "\nGRAFİK: Sohbette etkileşimli grafik çizebilirsin; her tür veri olur (fiyat, nüfus, not, ölçüm, karşılaştırma). "
+    "Araçlar açıksa: veriyi bul (web_ara + sayfa_oku, dosya_oku, makale_ara) ya da hesapla (python_calistir), sonra "
+    "grafik_ciz aracını çağır (tur, etiketler, seriler=[{ad, degerler}], kaynak); grafik kullanıcıya otomatik "
+    "gösterilir, sen yalnız kısaca yorumla. Değerleri araç sonuçlarından al, uydurma; bulamadıysan kaynak='örnek veri' "
+    "yaz ve bunu söyle. Geçmiş döviz kuru için doviz_gecmis grafiği kendisi verir. "
+    "Tek bir değer için grafik çizme; en az birkaç nokta ya da iki kategori olsun. "
+    "Araç yoksa cevabına ```grafik kod bloğu koy; blokta YALNIZ geçerli JSON olsun (yorum, işlev yok), Chart.js "
+    "biçiminde. Türler: line, bar, pie, doughnut, radar, polarArea, scatter, bubble. Örnek:\n"
     "```grafik\n"
     '{"type": "line", "data": {"labels": ["Oca", "Şub", "Mar"], "datasets": [{"label": "Dolar/TL", "data": [41.2, 41.8, 42.5]}]}, '
     '"options": {"plugins": {"title": {"display": true, "text": "Dolar kuru"}}}}\n'
@@ -39,9 +44,18 @@ NIYET_ISTEMI = "Söylediğin işlemi yapmadın, yalnızca yapacağını yazdın.
 BOS_ISTEMI = "Araç sonuçları yukarıda. Araç çağırmadan, kullanıcının sorusuna şimdi doğrudan ve kısa cevap ver; kaynağı belirt."
 KISA_ARAC = 1500   # bağlam dolunca bu turdaki araç çıktıları bu kadar karaktere kısaltılır
 SINIR_ISTEMI = "Adım sınırına ulaştın. Araç çağırmadan, şimdiye kadar öğrendiklerinle son cevabını ver."
-PLAN_ISTEMI = ("AJAN MODU, 1. aşama: Araç çağırmadan önce bu görevi çözmek için kısa, numaralı bir plan yaz "
-               "(en fazla 6 adım). Her adımda hangi aracı neden kullanacağını belirt. Basit bir görevse 1-2 adım yeter. "
-               "Şimdi yalnızca planı yaz, araç çağırma.")
+PLAN_ISTEMI = ("AJAN MODU, 1. aşama: Önce karar ver: kullanıcının son mesajı selamlaşma, sohbet ya da araç ve birden "
+               "fazla adım gerektirmeyen basit bir soru mu? Öyleyse YALNIZCA şunu yaz: PLAN GEREKMİYOR\n"
+               "Değilse araç çağırmadan bu görevi çözmek için kısa, numaralı bir plan yaz (en fazla 6 adım). Her adımda "
+               "hangi aracı neden kullanacağını belirt. Şimdi yalnızca bunu yaz, araç çağırma.")
+PLAN_GEREKSIZ = re.compile(r"^\W*PLAN\s+GEREKM", re.I)
+# Görev fiili/nesnesi geçen mesajda plan zorunlu (model "plan gerekmiyor" dese de): 6 Ekim denemesinde gpt-oss
+# grafik isteği için plan gerekmediğine karar verdi ve iş yarım kaldı.
+GOREV = re.compile(r"(çiz|grafik|karşılaştır|hesapla|bul|araştır|ara\b|listele|özetle|oku|yaz|oluştur|analiz|tablo|"
+                   r"rapor|indir|çalıştır|kur\b|fiyat|dosya|pdf|makale|kod|veri|göster)", re.I)
+# Bariz selamlaşma/teşekkür: plan için model çağrısı bile yapılmaz
+SELAM = re.compile(r"^\W*(merhaba|selam(lar)?|sa|slm|hey|hi|hello|günaydın|iyi (akşamlar|geceler|günler)|nasılsın|"
+                   r"naber|ne haber|teşekkür(ler| ederim)?|sağ ?ol|eyvallah|tamam|ok(ey)?|thanks?)\b[\s\W]*$", re.I)
 UYGULA_ISTEMI = ("AJAN MODU, 2. aşama: Planı adım adım uygula; araç sonuçlarına göre planı güncelleyebilirsin. "
                  "Bitince kullanıcıya son cevabı ver.")
 DENETIM_ISTEMI = ("AJAN MODU, 3. aşama (denetim): Son cevabını kullanıcının isteğiyle karşılaştır. İstenen her şey yapıldı mı, "
@@ -83,8 +97,8 @@ def sistem_istemi(ayar: dict, araclar_acik: bool) -> str:
                   "- PDF: dosya_oku (sayfalar='1-6', sonra devamı); uzun PDF'de aradığını pdf_ara ile bul. Özetlerken "
                   "sayfa numarası belirt.\n"
                   "- Hesap, veri analizi, kod deneme: python_calistir (print ile sonuç yazdır). Kod yazınca "
-                  "çalıştırıp doğrula; hata alırsan düzeltip tekrar dene. Grafiği sohbette göstermek için PNG değil "
-                  "aşağıdaki ```grafik bloğunu kullan (veriyi gerekirse python_calistir ile hesapla).\n"
+                  "çalıştırıp doğrula; hata alırsan düzeltip tekrar dene. Grafik için PNG kaydetme ve JSON'u "
+                  "elle yazma; grafik_ciz aracını kullan (aşağıdaki GRAFİK bölümü).\n"
                   "- Kullanıcı bir çıktı/hata metni yapıştırırsa satır satır yorumla, olası nedeni ve çözümü yaz.\n"
                   "- Mesajda [Ekli dosyalar: ...] varsa önce o dosyaları oku.\n"
                   "- Yazma, komut ve açma işlemleri kullanıcı onayına gider; reddedilirse ısrar etme, nedenini sor.\n"
@@ -111,6 +125,22 @@ def kisa_bellek(mesajlar: list[dict], son: int) -> list[dict]:
         return mesajlar
     kullanici = [i for i, m in enumerate(mesajlar) if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")]
     return mesajlar[kullanici[-son]:] if len(kullanici) > son else mesajlar
+
+
+def onceki_turlari_sadele(mesajlar: list[dict]) -> list[dict]:
+    """Önceki turların gizli yönlendirmelerini (plan/denetim/dürtme istemleri) ve plan/denetim cevaplarını çıkarır.
+    Bunlar her yeni turda modele gidince model biçimi taklit ediyordu ("AJAN MODU aktif, görevi belirtin")
+    ve bağlam boşa doluyordu (DURUM.md kod incelemesi madde 8). Bu turunkiler korunur."""
+    gercek = [i for i, m in enumerate(mesajlar)
+              if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")]
+    sinir = gercek[-1] if gercek else 0
+    return [m for i, m in enumerate(mesajlar)
+            if i >= sinir or not (m.get("_gizli") or m.get("_plan") or m.get("_denetim"))]
+
+
+def _modele_uygun(m: dict) -> dict:
+    """_gizli, _grafikler gibi uygulama içi işaretler modele gönderilmez."""
+    return {k: v for k, v in m.items() if not k.startswith("_")}
 
 
 def baglama_sigdir(mesajlar: list[dict], butce: int) -> list[dict]:
@@ -176,7 +206,8 @@ class Ajan:
         metin = sistem_istemi(self.ayar, self.araclar_acik and bool(self.araclar))
         sistem = {"role": "system", "content": metin + (f"\n\n{self.rol_istemi}" if self.rol_istemi else "")}
         butce = int(self.profil["baglam"] * 0.8) - _tahmini_token(sistem) - 1000
-        mesajlar = [sistem] + baglama_sigdir(kisa_bellek(gecmis, int(self.ayar.get("kisa_bellek", 0))), butce)
+        gecmis_sade = onceki_turlari_sadele(kisa_bellek(gecmis, int(self.ayar.get("kisa_bellek", 0))))
+        mesajlar = [sistem] + [_modele_uygun(m) for m in baglama_sigdir(gecmis_sade, butce)]
         y = self.ollama.sohbet(self.ayar["model"], mesajlar, self.semalar if araclarla else None,
                                self.profil["dusunme"], self.profil["baglam"],
                                lambda t, metin: self.olay({"tip": tur if t == "icerik" else t, "metin": metin}), self.iptal,
@@ -192,6 +223,7 @@ class Ajan:
         self.olay({"tip": "arac_basladi", "id": aid, "ad": cagri.ad, "argumanlar": cagri.argumanlar})
         arac = self.araclar.get(cagri.ad)
         t0 = time.perf_counter()
+        grafikler = None
         if arac is None:
             sonuc, basarili = json.dumps({"hata": f"'{cagri.ad}' adlı araç yok. Mevcut: {', '.join(self.araclar)}"},
                                          ensure_ascii=False), False
@@ -205,7 +237,7 @@ class Ajan:
             if ozet and not self.onay_iste(aid, cagri.ad, ozet):
                 sonuc, basarili = json.dumps({"hata": "Kullanıcı bu işlemi reddetti."}, ensure_ascii=False), False
             else:
-                sonuc, basarili = araclar_mod.calistir(arac, cagri.argumanlar)
+                sonuc, basarili, grafikler = araclar_mod.calistir(arac, cagri.argumanlar)
         if self.iptal.is_set():
             raise Durduruldu()
         imza = f"{cagri.ad}:{json.dumps(cagri.argumanlar, sort_keys=True, ensure_ascii=False)}"
@@ -222,29 +254,44 @@ class Ajan:
         hedef = cagri.argumanlar.get("yol") or cagri.argumanlar.get("komut") or cagri.argumanlar.get("sorgu") or ""
         self.arac_kaydi.append(f"{cagri.ad}({str(hedef)[:80]}) -> {'başarılı' if basarili else 'HATA'}")
         self.olay({"tip": "arac_bitti", "id": aid, "basarili": basarili, "sonuc": sonuc[:3000],
-                   "sure_sn": round(time.perf_counter() - t0, 2)})
-        gecmis.append({"role": "tool", "tool_name": cagri.ad, "content": sonuc})
+                   "sure_sn": round(time.perf_counter() - t0, 2), "grafikler": grafikler})
+        mesaj = {"role": "tool", "tool_name": cagri.ad, "content": sonuc}
+        if grafikler:
+            mesaj["_grafikler"] = grafikler   # kayıtlı sohbet yeniden açılınca kartta tekrar çizilsin (modele gitmez)
+        gecmis.append(mesaj)
 
     def _dongu(self, gecmis: list[dict]):
         """Araç döngüsü: model araç istedikçe çalıştır, istemeyince (son cevap) dur."""
-        durtme = 0
+        durtme, bos_denendi = 0, False
         for adim in range(1, self.max_adim + 1):
             y = self._sor(gecmis)
+            if not y.arac_cagrilari and PLAN_GEREKSIZ.search(y.icerik or ""):
+                y.icerik = ""   # model plan isteminin ifadesini son cevap diye yazdı: boş cevap gibi ele al
             gecmis.append(y.asistan_mesaji())
             if not y.arac_cagrilari and not (y.icerik or "").strip():
                 # model yalnız düşünüp cevap yazmadan bitti: bir kez, düşünmesiz ve araçsız cevap iste
+                if bos_denendi:
+                    return
+                bos_denendi = True
                 self.olay({"tip": "adim_sonu"})
                 gecmis.append({"role": "user", "content": BOS_ISTEMI, "_gizli": True})
                 eski = self.profil["dusunme"]
                 self.profil["dusunme"] = "kapali"
                 try:
-                    gecmis.append(self._sor(gecmis, araclarla=False).asistan_mesaji())
+                    y2 = self._sor(gecmis, araclarla=False)
                 finally:
                     self.profil["dusunme"] = eski
+                gecmis.append(y2.asistan_mesaji())
+                if y2.arac_cagrilari:   # model hâlâ veri istiyor (gpt-oss): araçları çalıştır, döngü sürsün
+                    self.olay({"tip": "adim_sonu"})
+                    for c in y2.arac_cagrilari:
+                        self._arac(c, gecmis)
+                    continue
                 return
             if not y.arac_cagrilari:
                 son_cumle = (y.icerik or "").strip()[-300:]
-                if self.araclar and durtme < 2 and NIYET.search(son_cumle):
+                # "yapacağım" deyip araç çağırmadıysa dürt; ama kullanıcıya soru sorarak bitirdiyse (netleştirme) dürtme
+                if self.araclar and durtme < 2 and NIYET.search(son_cumle) and not son_cumle.rstrip(" *_").endswith("?"):
                     durtme += 1
                     self.olay({"tip": "adim_sonu"})
                     gecmis.append({"role": "user", "content": NIYET_ISTEMI, "_gizli": True})
@@ -274,11 +321,22 @@ class Ajan:
         """
         t0 = time.perf_counter()
         try:
+            # ajan modu kendisi karar verir: selamlaşma ya da basit soruda plan/denetim yok, doğrudan cevap
+            planli = False
             if self.ajan_modu:
-                self._ara_adim(gecmis, PLAN_ISTEMI, "plan", "_plan")
-                gecmis.append({"role": "user", "content": UYGULA_ISTEMI, "_gizli": True})
+                son = next((m.get("content") or "" for m in reversed(gecmis)
+                            if m["role"] == "user" and not m.get("_gizli") and not m.get("_arac_gorseli")), "")
+                if not SELAM.match(son.strip()):
+                    plan = self._ara_adim(gecmis, PLAN_ISTEMI, "plan", "_plan")
+                    planli = True
+                    if PLAN_GEREKSIZ.search(plan or ""):
+                        del gecmis[-2:]   # plan istemi + "PLAN GEREKMİYOR": geçmişte iz bırakmasın
+                        self.olay({"tip": "plan_atlandi"})
+                        planli = bool(GOREV.search(son))   # görev varsa uygula + denetle yine yapılır
+                    if planli:
+                        gecmis.append({"role": "user", "content": UYGULA_ISTEMI, "_gizli": True})
             self._dongu(gecmis)
-            for _ in range(self.profil["duzeltme"] if self.ajan_modu else 0):
+            for _ in range(self.profil["duzeltme"] if planli else 0):
                 denetim = self._ara_adim(gecmis, DENETIM_ISTEMI, "denetim", "_denetim")
                 ilk = denetim.strip().splitlines()[0].upper() if denetim.strip() else "TAMAM"
                 if "EKSİK" not in ilk and "EKSIK" not in ilk:

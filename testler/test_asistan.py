@@ -160,12 +160,82 @@ def test_ajan_modu_plan_denetim_duzeltme(tmp_path):
 
 
 def test_ajan_modu_denetim_tamamsa_bitirir(tmp_path):
-    sahte = SahteOllama([Yanit(icerik="1. Cevapla"), Yanit(icerik="Merhaba!"), Yanit(icerik="TAMAM")])
+    sahte = SahteOllama([Yanit(icerik="1. Dosyaları listele"), Yanit(icerik="3 dosya var."), Yanit(icerik="TAMAM")])
     a, _ = _ajan(sahte, tmp_path, mod="ajan")
-    gecmis = [{"role": "user", "content": "selam"}]
+    gecmis = [{"role": "user", "content": "klasörde kaç dosya var, say"}]
     a.calistir(gecmis)
     son_asistan = [m for m in gecmis if m["role"] == "assistant" and not m.get("_plan") and not m.get("_denetim")]
-    assert son_asistan[-1]["content"] == "Merhaba!"
+    assert son_asistan[-1]["content"] == "3 dosya var." and any(m.get("_denetim") for m in gecmis)
+
+
+def test_ajan_modu_selamda_plan_yapmaz(tmp_path):
+    sahte = SahteOllama([Yanit(icerik="Merhaba! Nasıl yardımcı olabilirim?")])   # tek çağrı: plan/denetim yok
+    a, olaylar = _ajan(sahte, tmp_path, mod="ajan")
+    gecmis = [{"role": "user", "content": "merhaba"}]
+    a.calistir(gecmis)
+    assert len(sahte.gelen) == 1 and not any(o["tip"] == "plan_basladi" for o in olaylar)
+    assert gecmis[-1]["content"].startswith("Merhaba!")   # soruyla bitti: "yapmadın" dürtmesi de yok
+
+
+def test_ajan_modu_plan_gerekmiyorsa_dogrudan_cevaplar(tmp_path):
+    sahte = SahteOllama([Yanit(icerik="PLAN GEREKMİYOR"), Yanit(icerik="Python bir programlama dilidir.")])
+    a, olaylar = _ajan(sahte, tmp_path, mod="ajan")
+    gecmis = [{"role": "user", "content": "Python nedir?"}]
+    a.calistir(gecmis)
+    assert gecmis[-1]["content"] == "Python bir programlama dilidir." and len(sahte.gelen) == 2   # denetim yok
+    assert not any(m.get("_plan") for m in gecmis)   # "PLAN GEREKMİYOR" geçmişte iz bırakmaz
+    assert any(o["tip"] == "plan_atlandi" for o in olaylar)
+
+
+def test_ajan_modu_gorevde_plan_zorunlu(tmp_path):
+    # model "plan gerekmiyor" dese de grafik isteği görevdir: uygula + denetle yapılır
+    sahte = SahteOllama([Yanit(icerik="PLAN GEREKMİYOR"), Yanit(icerik="Grafik hazır."), Yanit(icerik="TAMAM")])
+    a, _ = _ajan(sahte, tmp_path, mod="ajan")
+    gecmis = [{"role": "user", "content": "nüfusları grafikle karşılaştır"}]
+    a.calistir(gecmis)
+    assert any(m.get("content") == ajan_mod.UYGULA_ISTEMI for m in gecmis) and any(m.get("_denetim") for m in gecmis)
+
+
+def test_onceki_turun_gizli_istemleri_modele_gitmez(tmp_path):
+    sahte = SahteOllama([Yanit(icerik="Tamam.")])
+    a, _ = _ajan(sahte, tmp_path)
+    gecmis = [{"role": "user", "content": "eski soru"},
+              {"role": "user", "content": ajan_mod.PLAN_ISTEMI, "_gizli": True},
+              {"role": "assistant", "content": "1. plan", "_plan": True},
+              {"role": "assistant", "content": "eski cevap"},
+              {"role": "tool", "tool_name": "x", "content": "{}", "_grafikler": [{"type": "bar"}]},
+              {"role": "user", "content": "yeni soru"}]
+    a.calistir(gecmis)
+    giden = sahte.gelen[0]
+    icerikler = [m.get("content") for m in giden]
+    assert ajan_mod.PLAN_ISTEMI not in icerikler and "1. plan" not in icerikler and "eski cevap" in icerikler
+    assert all(not k.startswith("_") for m in giden for k in m)
+
+
+def test_grafik_ciz_araci(tmp_path):
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("grafik_ciz", {
+        "tur": "bar", "etiketler": ["2023", "2024"], "kaynak": "TÜİK",
+        "seriler": [{"ad": "Türkiye", "degerler": ["85,3", 85.7]}, {"ad": "Almanya", "degerler": [84.5, 84.6]}]})]),
+        Yanit(icerik="Türkiye biraz daha kalabalık.")])
+    a, olaylar = _ajan(sahte, tmp_path)
+    a.calistir([{"role": "user", "content": "nüfusları karşılaştır"}])
+    g = next(o for o in olaylar if o["tip"] == "arac_bitti")["grafikler"][0]
+    assert g["data"]["datasets"][0]["data"] == [85.3, 85.7] and "TÜİK" in g["options"]["plugins"]["subtitle"]["text"]
+    # eksik değer: modele açıklayıcı hata döner, grafik çizilmez
+    assert "değer var" in araclar_mod.grafik_ciz("line", ["a", "b"], [{"ad": "x", "degerler": [1]}])["hata"]
+
+
+def test_python_grafik_yardimcisi_karta_gider(tmp_path):
+    sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("python_calistir", {
+        "kod": "grafik('bar', ['A', 'B'], {'Seri': [1, 2.5]}, baslik='Deneme')\nprint('bitti')"})]),
+        Yanit(icerik="Grafikte B daha büyük.")])
+    a, olaylar = _ajan(sahte, tmp_path, otomatik_onay=True)
+    gecmis = [{"role": "user", "content": "grafik çiz"}]
+    a.calistir(gecmis)
+    bitti = next(o for o in olaylar if o["tip"] == "arac_bitti")
+    assert bitti["grafikler"][0]["type"] == "bar" and bitti["grafikler"][0]["data"]["datasets"][0]["data"] == [1.0, 2.5]
+    arac = next(m for m in gecmis if m["role"] == "tool")
+    assert "```grafik" not in arac["content"] and "gösterildi" in arac["content"] and arac["_grafikler"]
 
 
 def test_kisa_bellek_son_mesajlar():
