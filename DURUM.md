@@ -1,6 +1,6 @@
 # SENTINEL Off: durum ve sıradaki işler
 
-Son güncelleme: 6 Ekim 2026, 10:00 · https://github.com/Painzfull/sentinel-off (private)
+Son güncelleme: 6 Ekim 2026, 10:45 · https://github.com/Painzfull/sentinel-off (private)
 
 ## Hedef
 Gündelik işlerde güvenilir, tamamen yerel bir asistan: kodlama, literatür taraması, PDF ve çıktı yorumlama,
@@ -31,9 +31,21 @@ Windows ve diğer uygulamalar yaklaşık 0,9-1,6 GB VRAM tutuyor.
 
 - Dolar kuru sorusu: 10,9 sn, 1 araç çağrısı.
 - Çoklu ajan (klasörü tara + dosyaya yaz): 152 sn, doğru.
+- **6 Ekim, güç/ısı ölçümü** (ayrıntı `DONANIM_ANALIZI.md`): Ollama varsayılanında işlemci GPU'yu beklerken 80 W
+  çekiyordu (42,8 tok/s). `num_thread=4` ile 42,4 tok/s · 46 W; 3 dk sürekli 46,8 tok/s · 49 W · işlemci ~84 °C
+  dengede. SENTINEL varsayılanı `is_parcacigi = 4` yapıldı.
+
+## Ölçüm düzeneği (`olcum/`)
+- `model_olc.py`: sürekli üretim + 1 sn örnekleme (tok/s, GPU/CPU güç ve sıcaklık, J/token), ısı koruması
+  (işlemci 90 °C / GPU 85 °C, 3 sn), her yapılandırmadan sonra kayıt. Ör.
+  `.venv\Scripts\python.exe -u -m olcum.model_olc qwen3.5:9b --yap "oto,oto:t4" --sure 180`
+- `rapor.py`: sonuçları Markdown tabloya çevirir.
+- İşlemci sıcaklığı: `sensor_kaydedici.ps1`, yönetici yetkisiyle (UAC), LibreHardwareMonitor 0.9.6 (`olcum/lhm/`,
+  depoda yok) + PawnIO 2.2.0 sürücüsü (6 Ekim'de kuruldu; kaldırma: `PawnIO_setup.exe -uninstall`).
+  Ölçümden önce başlat, sonra `olcum/sonuclar/sensor.dur` dosyasını oluşturarak durdur.
 
 ## Bilinen sınırlar
-- İşlemci sıcaklığı bu dizüstünde Windows'tan okunamıyor (yalnız GPU sıcaklığı var).
+- İşlemci sıcaklığı Windows'tan doğrudan okunamıyor; yalnız LibreHardwareMonitor + PawnIO ile (yönetici).
 - Semantic Scholar anahtarsız kullanımda sık 429 veriyor; Crossref'e düşülüyor.
 - JavaScript'li sayfa okuma (Edge) 13-35 sn sürüyor; yalnız düz okuma boş dönerse devreye giriyor.
 - Ekran görüntüsü aracı onay sormuyor (onay eklenmesi önerildi, karar bekliyor).

@@ -168,7 +168,8 @@ class Ajan:
         y = self.ollama.sohbet(self.ayar["model"], mesajlar, self.semalar if araclarla else None,
                                self.profil["dusunme"], self.profil["baglam"],
                                lambda t, metin: self.olay({"tip": tur if t == "icerik" else t, "metin": metin}), self.iptal,
-                               gpu=self.ayar.get("gpu_kullanimi", "otomatik"), tutma=self.ayar.get("tutma", "30m"))
+                               gpu=self.ayar.get("gpu_kullanimi", "otomatik"), tutma=self.ayar.get("tutma", "30m"),
+                               is_parcacigi=int(self.ayar.get("is_parcacigi", 0)))
         self._cagri += 1
         self._girdi, self._cikti, self._uretim_sn = self._girdi + y.girdi_token, self._cikti + y.cikti_token, self._uretim_sn + y.sure_sn
         return y

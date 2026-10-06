@@ -12,3 +12,7 @@ __pycache__/
 *.pyc
 # kişisel veriler (sohbetler, bellek, ayarlar)
 veri/
+# ölçüm: dış araçlar ve ham sensör kaydı
+olcum/lhm/
+olcum/sonuclar/sensor.*
+olcum/sonuclar/*.log

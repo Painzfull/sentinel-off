@@ -105,13 +105,15 @@ class Ollama:
             time.sleep(0.25)
         return self.baslat()
 
-    def isit(self, model: str, baglam: int, gpu: str = "otomatik", tutma: str = TUTMA):
-        """Modeli önceden belleğe yükler; ilk mesaj model yüklenmesini beklemez."""
+    def isit(self, model: str, baglam: int, gpu: str = "otomatik", tutma: str = TUTMA, is_parcacigi: int = 0):
+        """Modeli önceden belleğe yükler; ilk mesaj model yüklenmesini beklemez (seçenekler sohbetle aynı olmalı,
+        yoksa Ollama modeli yeniden yükler)."""
         if tutma == "0":
             return
         try:
             requests.post(f"{self.adres}/api/generate", json={"model": model, "keep_alive": _tutma(tutma),
-                                                               "options": _secenekler(baglam, gpu)}, timeout=120)
+                                                               "options": _secenekler(baglam, gpu, is_parcacigi)},
+                          timeout=120)
         except requests.RequestException:
             pass
 
@@ -163,14 +165,14 @@ class Ollama:
     # ——— sohbet ———
     def sohbet(self, model: str, mesajlar: list[dict], araclar: list[dict] | None, dusunme: str, baglam: int,
                parca: Callable[[str, str], None], iptal: threading.Event, gpu: str = "otomatik",
-               tutma: str = TUTMA) -> Yanit:
+               tutma: str = TUTMA, is_parcacigi: int = 0) -> Yanit:
         """Akışlı sohbet. parca(tur, metin): tur 'icerik' ya da 'dusunce'; arayüze canlı yazdırmak için.
 
         dusunme: 'kapali' | 'low' | 'medium' | 'high'. gpt-oss seviyeyi kullanır (kapatamaz, en az 'low');
         diğer modeller yalnızca açık/kapalı bilir.
         """
         govde = {"model": model, "messages": mesajlar, "stream": True, "keep_alive": _tutma(tutma),
-                 "options": _secenekler(baglam, gpu)}
+                 "options": _secenekler(baglam, gpu, is_parcacigi)}
         if araclar:
             govde["tools"] = araclar
         if model.startswith("gpt-oss"):
@@ -216,13 +218,18 @@ class Ollama:
         return y
 
 
-def _secenekler(baglam: int, gpu: str) -> dict:
-    """num_ctx + num_gpu (ekran kartına konan katman sayısı; 999 = hepsi, 0 = hiçbiri, yoksa Ollama karar verir)."""
+def _secenekler(baglam: int, gpu: str, is_parcacigi: int = 0) -> dict:
+    """num_ctx + num_gpu (ekran kartına konan katman sayısı; 999 = hepsi, 0 = hiçbiri, yoksa Ollama karar verir)
+    + num_thread. Model ekran kartındayken Ollama'nın varsayılan iş parçacıkları GPU'yu beklerken boşa döner:
+    6 Ekim ölçümü (qwen3.5:9b, RTX 5070 Laptop): varsayılan 42,8 tok/s · işlemci 80 W; 4 iş parçacığı 42,4 tok/s ·
+    46 W (3 dk sürekli: 46,8 tok/s · 49 W). Yalnız işlemci modunda sınırlanmaz (orada iş parçacığı = hız)."""
     s = {"num_ctx": baglam}
     if gpu == "gpu":
         s["num_gpu"] = 999
     elif gpu == "cpu":
         s["num_gpu"] = 0
+    if is_parcacigi > 0 and gpu != "cpu":
+        s["num_thread"] = is_parcacigi
     return s
 
 

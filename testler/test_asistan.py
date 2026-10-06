@@ -273,6 +273,14 @@ def test_onay_kimlikleri_calistirmalar_arasinda_benzersiz(tmp_path):
     assert len(kimlikler) == 2 and kimlikler[0] != kimlikler[1]
 
 
+def test_is_parcacigi_yalniz_ekran_kartinda_sinirlanir():
+    from asistan.llm import _secenekler
+    assert _secenekler(8192, "otomatik", 4)["num_thread"] == 4
+    assert _secenekler(8192, "gpu", 4)["num_thread"] == 4
+    assert "num_thread" not in _secenekler(8192, "cpu", 4)        # yalnız işlemcide iş parçacığı = hız
+    assert "num_thread" not in _secenekler(8192, "otomatik", 0)   # 0 = Ollama karar verir
+
+
 def _torunlu_komut(saniye: int) -> str:
     """PowerShell -> python: torun süreç boruyu açık tutar (eski subprocess.run burada sonsuza dek bekliyordu)."""
     import sys

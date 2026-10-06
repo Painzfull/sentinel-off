@@ -43,6 +43,7 @@ VARSAYILAN = {
     "uzun_bellek": True,      # sohbetler arası bellek (veri/bellek.json): okunur + bellek_kaydet aracı
     "kisa_bellek": 0,         # modele gönderilen geçmiş: son N kullanıcı mesajı (0 = bağlama sığdığı kadar)
     "gpu_kullanimi": "otomatik",   # otomatik | gpu (tüm katmanlar ekran kartında) | cpu (ekran kartı kullanılmaz)
+    "is_parcacigi": 4,        # Ollama num_thread (0 = Ollama karar verir); ölçüm ve gerekçe: llm._secenekler
     "kv_onbellek": "q8_0",    # bağlam belleği (KV) sıkıştırması: f16 | q8_0 | q4_0 (değişince Ollama yeniden başlar)
     "vram_oto": True,         # otomatik VRAM uyarlaması: model karta tam sığmazsa bağlamı kademeli düşür
     "tutma": "30m",           # model iş bitince VRAM'de ne kadar kalır: 0 | 5m | 30m | -1 (sürekli)

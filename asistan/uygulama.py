@@ -98,7 +98,8 @@ class Api:
             return
 
         def is_():
-            self._ollama.isit(model, self._baglam(model), self._ayar["gpu_kullanimi"], self._ayar["tutma"])
+            self._ollama.isit(model, self._baglam(model), self._ayar["gpu_kullanimi"], self._ayar["tutma"],
+                              self._ayar["is_parcacigi"])
             self._vram_uyarla(model)
 
         threading.Thread(target=is_, daemon=True).start()
@@ -151,7 +152,7 @@ class Api:
         ayarlar.kaydet(self._ayar)
         if anahtar == "profil":
             self._sigan_baglam.clear()   # yeni profilde sığma yeniden denensin (VRAM durumu değişmiş olabilir)
-        if anahtar in ("model", "profil", "gpu_kullanimi", "tutma", "vram_oto"):
+        if anahtar in ("model", "profil", "gpu_kullanimi", "tutma", "vram_oto", "is_parcacigi"):
             self._isit()
         return self._ayar
 
