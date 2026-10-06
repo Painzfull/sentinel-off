@@ -110,10 +110,39 @@ function grafikKur(pre, metin) {
       d.backgroundColor ??= d.data.map((_, j) => GRAFIK_RENK[j % GRAFIK_RENK.length] + "cc");   // pasta/tek seri sütun
       d.borderColor ??= "#000";
     }
-    if (ayar.type === "line") { d.tension ??= 0.3; d.pointRadius ??= d.data.length > 60 ? 0 : 3; }
+    if (ayar.type === "line") {
+      d.tension ??= 0.3; d.pointRadius ??= d.data.length > 60 ? 0 : 3;
+      d.pointHoverRadius ??= 7; d.pointHoverBorderWidth ??= 2; d.pointHoverBackgroundColor ??= "#000";
+    }
+    if (ayar.type === "bar") d.hoverBackgroundColor ??= Array.isArray(d.backgroundColor) ? d.backgroundColor.map((c) => c.slice(0, 7)) : r;
   });
-  ayar.options = { responsive: true, maintainAspectRatio: false, ...(ayar.options || {}) };
+  // ——— etkileşim: fare grafiğin her yerinde o noktadaki TÜM serilerin değerini gösteren açılır kutu ———
+  const pastaMi = ["pie", "doughnut", "polarArea"].includes(ayar.type);
+  const sayiTr = (v) => (typeof v === "number" ? v.toLocaleString("tr-TR", { maximumFractionDigits: 2 }) : v ?? "–");
+  ayar.options = { responsive: true, maintainAspectRatio: false, locale: "tr-TR", ...(ayar.options || {}) };
+  ayar.options.interaction = pastaMi ? { mode: "nearest", intersect: true } : { mode: "index", intersect: false, axis: "x" };
+  ayar.options.hover = ayar.options.interaction;
   ayar.options.plugins = { legend: { labels: { usePointStyle: true } }, ...(ayar.options.plugins || {}) };
+  const modelIpucu = { ...(ayar.options.plugins.tooltip || {}) };
+  delete modelIpucu.callbacks; delete modelIpucu.enabled; delete modelIpucu.external;   // JSON'dan işlev gelemez; kapatılamaz
+  ayar.options.plugins.tooltip = {
+    ...modelIpucu,
+    enabled: true, backgroundColor: "rgba(18,18,20,.96)", borderColor: "rgba(255,220,1,.45)", borderWidth: 1,
+    padding: 12, cornerRadius: 10, titleColor: "#fff", bodyColor: "#e6e6ea", titleFont: { weight: "600", size: 13 },
+    bodyFont: { size: 13 }, bodySpacing: 6, usePointStyle: true, boxPadding: 6, caretSize: 6,
+    callbacks: {   // işlevleri arayüz verir; modelin JSON'undan işlev gelmez
+      label: (c) => {
+        const v = c.raw && typeof c.raw === "object" ? (c.raw.y ?? c.raw.r ?? c.raw) : c.raw;
+        let metin = `${c.dataset.label || c.label}: ${sayiTr(v)}`;
+        if (pastaMi) {
+          const top = c.dataset.data.reduce((t, x) => t + (Number(x) || 0), 0);
+          metin = `${c.label}: ${sayiTr(v)}` + (top ? ` (%${((100 * v) / top).toLocaleString("tr-TR", { maximumFractionDigits: 1 })})` : "");
+        }
+        return metin;
+      },
+    },
+  };
+  ayar.plugins = ayar.type === "line" ? [DIKEY_KILAVUZ] : [];
   const kap = el("div", "grafik");
   const tuval = el("canvas");
   kap.appendChild(tuval);
@@ -124,6 +153,17 @@ function grafikKur(pre, metin) {
   pre.replaceWith(sarici);
   requestAnimationFrame(() => { try { new Chart(tuval, ayar); } catch (e) { kap.replaceWith(el("div", "grafik-hata", `Grafik çizilemedi: ${e.message}`)); } });
 }
+// çizgi grafikte farenin olduğu x'te ince dikey kılavuz çizgisi
+const DIKEY_KILAVUZ = {
+  id: "dikeyKilavuz",
+  afterDatasetsDraw(c) {
+    const a = c.tooltip?.getActiveElements?.();
+    if (!a?.length) return;
+    const x = a[0].element.x, { top, bottom } = c.chartArea, g = c.ctx;
+    g.save(); g.beginPath(); g.moveTo(x, top); g.lineTo(x, bottom);
+    g.lineWidth = 1; g.strokeStyle = "rgba(255,220,1,.35)"; g.setLineDash([4, 4]); g.stroke(); g.restore();
+  },
+};
 function grafikleriTemizle() {
   if (window.Chart) Object.values(Chart.instances).forEach((c) => { if (!document.body.contains(c.canvas)) c.destroy(); });
 }
