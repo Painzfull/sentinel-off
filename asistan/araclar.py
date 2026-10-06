@@ -123,8 +123,17 @@ def web_ara(sorgu: str, adet: int = 6) -> dict:
         sonuclar = _ddg_html(sorgu, adet)   # paket yoksa ya da hata verirse sade HTML sürümü
     if not sonuclar:
         return {"hata": "Sonuç bulunamadı ya da arama motoruna ulaşılamadı (internet bağlantısını kontrol et)."}
-    return {"sorgu": sorgu, "sonuclar": sonuclar,
-            "google": "https://www.google.com/search?q=" + urllib.parse.quote(sorgu)}
+    cevap = {"sorgu": sorgu, "sonuclar": sonuclar,
+             "google": "https://www.google.com/search?q=" + urllib.parse.quote(sorgu)}
+    if KUR_GECMIS.search(sorgu):   # kur geçmişi siteleri çoğunlukla engelli (403/JS): doğru aracı göster
+        cevap = {"ipucu": "Geçmiş döviz kuru ve kur grafiği için web sitesi okuma: doviz_gecmis aracını çağır "
+                          "(ör. kodlar='USD,EUR', gun=30). Tek çağrıda gerçek veri (ECB) ve grafik verir.", **cevap}
+    return cevap
+
+
+KUR_GECMIS = re.compile(r"(usd|eur|gbp|chf|jpy|dolar|euro|avro|sterlin|döviz|doviz|kur\b|kuru|parite|try)\w*.*"
+                        r"(geçmiş|gecmis|tarihsel|histor|grafik|chart|trend|değişim|günlük|aylık|haftalık|\d+\s*(gün|ay|hafta|yıl))"
+                        r"|(geçmiş|tarihsel|histor|grafik|chart).*(usd|eur|dolar|euro|döviz|kur\b|kuru|try)", re.I)
 
 
 def _ddg_html(sorgu: str, adet: int) -> list[dict]:
@@ -199,6 +208,36 @@ GRAFIK_SEMA = {
     },
     "required": ["tur", "etiketler", "seriler", "kaynak"],
 }
+
+
+ORNEK_VERI = re.compile(r"\b(dummy|sample|fake|mock|random|demonstration|placeholder|örnek veri|sahte|uydurma|"
+                        r"varsayımsal|temsili)\b", re.I)
+
+
+def _grafikleri_ayikla(out: str) -> tuple[list, str]:
+    """Python çıktısındaki grafikleri ayıklar: ```grafik blokları ve satır olarak yazdırılmış Chart.js JSON'u
+    ({"type": ..., "data": {"datasets": ...}}). Modeller grafiği çoğu zaman print(json.dumps(...)) ile üretiyor."""
+    grafikler = []
+
+    def al(metin: str) -> bool:
+        try:
+            g = json.loads(metin)
+        except ValueError:
+            return False
+        if isinstance(g, dict) and g.get("type") and isinstance(g.get("data"), dict) and g["data"].get("datasets"):
+            grafikler.append(g)
+            return True
+        return False
+
+    out = re.sub(r"```grafik\s*\n(.*?)\n```", lambda m: "[grafik üretildi]" if al(m.group(1)) else m.group(0), out, flags=re.S)
+    satirlar = []
+    for s in out.splitlines():
+        ham = s.strip()
+        if ham.startswith("{") and '"datasets"' in ham and len(grafikler) < 5 and al(ham):
+            satirlar.append("[grafik üretildi]")
+        else:
+            satirlar.append(s)
+    return grafikler[:5], "\n".join(satirlar)
 
 
 def _sayiya(x) -> float | None:
@@ -418,15 +457,15 @@ class Araclar:
             return {"hata": f"Kod {PYTHON_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu.",
                     "cikti": _kisalt(out.strip()[-3000:], 3000)}
         yeni = sorted({x.name for x in self.kok.iterdir()} - once) if self.kok.is_dir() else []
-        grafikler = []   # grafik(...) yardımcısının çıktısı: arayüz araç kartında çizer
-        for blok in re.findall(r"```grafik\s*\n(.*?)\n```", out, re.S)[:5]:
-            try:
-                grafikler.append(json.loads(blok))
-            except ValueError:
-                pass
-        out = re.sub(r"```grafik\s*\n.*?\n```", "[grafik üretildi]", out, flags=re.S)
+        grafikler, out = _grafikleri_ayikla(out)   # grafik() ya da elle print edilmiş Chart.js JSON'u
         cevap = {"cikis_kodu": kod_, "cikti": _kisalt(out.strip() or "(çıktı yok)", 5000)}
         if grafikler:
+            if ORNEK_VERI.search(kod):   # kod örnek/uydurma veri üretiyor: grafiğe damga, modele uyarı
+                for g in grafikler:
+                    alt = g.setdefault("options", {}).setdefault("plugins", {}).setdefault("subtitle", {})
+                    alt.update({"display": True, "text": "⚠ Örnek veri — gerçek değil", "color": "#ff9f0a"})
+                cevap["uyari"] = ("Bu grafik kodda üretilen ÖRNEK/UYDURMA veriyle çizildi. Kullanıcıya bunu açıkça söyle; "
+                                  "gerçek veri diye sunma. Gerçek veri için araçla kaynak bul (kur için doviz_gecmis).")
             cevap["grafikler"] = grafikler
             cevap["ipucu"] = GRAFIK_IPUCU
         if err.strip():
@@ -515,7 +554,8 @@ class Araclar:
                      _sema([], tur=("string", "altin | doviz | hepsi (varsayılan)"), ara=("string", "Süzgeç, ör. gram, çeyrek, USD")),
                      altin_doviz),
                 Arac("doviz_gecmis", "GEÇMİŞ döviz kurları (gün gün, Avrupa Merkez Bankası): ör. son 30 günün USD/TL ve "
-                     "EUR/TL kuru. Kur grafiği ya da geçmiş/değişim sorulunca BUNU kullan; sonuçta grafiğe hazır JSON var.",
+                     "EUR/TL kuru. Kur grafiği ya da geçmiş/değişim sorulunca web_ara YERİNE bunu kullan; grafiği de "
+                     "kendisi çizer (ayrıca grafik_ciz gerekmez). Kur siteleri (investing, tradingview) okunamıyor.",
                      _sema([], kodlar=("string", "Virgülle para birimleri, ör. USD,EUR (varsayılan USD)"),
                            hedef=("string", "Karşılık para birimi (varsayılan TRY)"),
                            gun=("integer", "Kaç gün geriye (varsayılan 30)"),

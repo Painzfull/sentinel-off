@@ -225,6 +225,22 @@ def test_grafik_ciz_araci(tmp_path):
     assert "değer var" in araclar_mod.grafik_ciz("line", ["a", "b"], [{"ad": "x", "degerler": [1]}])["hata"]
 
 
+def test_python_elle_yazilan_grafik_json_yakalanir_ornek_veri_damgalanir(tmp_path):
+    a = araclar_mod.Araclar(str(tmp_path), internet=False, gorsel=False)
+    kod = ("import json\n# For demonstration we will create dummy data\n"
+           "print(json.dumps({'type':'line','data':{'labels':['a','b'],'datasets':[{'label':'x','data':[1,2]}]}}))")
+    s = a.python_calistir(kod)
+    g = s["grafikler"][0]
+    assert g["type"] == "line" and "Örnek veri" in g["options"]["plugins"]["subtitle"]["text"] and "ÖRNEK" in s["uyari"]
+    assert "[grafik üretildi]" in s["cikti"]
+
+
+def test_kur_gecmisi_aramasinda_dogru_arac_onerilir():
+    assert araclar_mod.KUR_GECMIS.search("USDTRY 30 gün fiyatlar")
+    assert araclar_mod.KUR_GECMIS.search("dolar kuru geçmiş grafik")
+    assert not araclar_mod.KUR_GECMIS.search("Türkiye nüfusu 2019 2023")
+
+
 def test_python_grafik_yardimcisi_karta_gider(tmp_path):
     sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("python_calistir", {
         "kod": "grafik('bar', ['A', 'B'], {'Seri': [1, 2.5]}, baslik='Deneme')\nprint('bitti')"})]),
