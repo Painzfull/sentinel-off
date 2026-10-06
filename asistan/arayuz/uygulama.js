@@ -123,14 +123,18 @@ function grafikKur(pre, metin) {
     pre.appendChild(el("div", "grafik-hata", `Grafik çizilemedi: ${e.message}`));
     return;
   }
+  const vurgu = (getComputedStyle(document.body).getPropertyValue("--sari").trim() || GRAFIK_RENK[0]).toUpperCase();
+  let renkler = /^#[0-9A-F]{6}$/.test(vurgu) ? [vurgu, ...GRAFIK_RENK.filter((x) => x.toUpperCase() !== vurgu)] : GRAFIK_RENK;   // ilk seri vurgu renginde
+  if (document.body.dataset.tema === "beyaz")   // açık zeminde soluk kalan renklerin koyu tonları
+    renkler = renkler.map((x) => ({ "#FFDC01": "#C9A000", "#FFD60A": "#B88A00", "#64D2FF": "#0088C2", "#F5F5F7": "#3A3A3C" })[x.toUpperCase()] || x);
   const tekRenkli = ["line", "radar", "scatter", "bubble"].includes(ayar.type) || ayar.data.datasets.length > 1;
   ayar.data.datasets.forEach((d, i) => {
-    const r = GRAFIK_RENK[i % GRAFIK_RENK.length];
+    const r = renkler[i % renkler.length];
     if (tekRenkli) {
       d.borderColor ??= r;
       d.backgroundColor ??= ayar.type === "line" || ayar.type === "radar" ? r + "33" : r + "cc";
     } else {
-      d.backgroundColor ??= d.data.map((_, j) => GRAFIK_RENK[j % GRAFIK_RENK.length] + "cc");   // pasta/tek seri sütun
+      d.backgroundColor ??= d.data.map((_, j) => renkler[j % renkler.length] + "cc");   // pasta/tek seri sütun
       d.borderColor ??= "#000";
     }
     if (ayar.type === "line") {
@@ -193,6 +197,7 @@ function grafikKur(pre, metin) {
   const ham = el("details", "grafik-veri");
   ham.append(el("summary", null, "Veri (JSON)"), el("pre", null, metin.trim()));
   const sarici = el("div", "grafik-kap");
+  sarici.dataset.json = metin;   // tema/vurgu değişince yeniden çizmek için
   sarici.append(kap);
   // özet: her seri için ilk → son, değişim, en düşük/en yüksek (fareyle gezmeden okunabilsin)
   if (eksenli && ayar.data.labels?.length > 1) {
@@ -995,6 +1000,75 @@ function panelAc(sekme) {
   $$(".sekme").forEach((s) => s.classList.toggle("gizli", s.id !== "s-" + sekme));
   if (sekme === "bellek") api.bellek_listesi().then(bellekCiz);
   if (sekme === "modeller") modelleriYenile();
+  if (sekme === "gorunum") gorunumCiz();
+}
+
+// ——— görünüm: tema + vurgu rengi (veri/ayarlar.json'a kaydedilir, açılışta uygulanır) ———
+const TEMALAR = [
+  { ad: "siyah", baslik: "Siyah", not: "OLED, saf siyah", zemin: "#000", panel: "#1c1c1e", cizgi: "#2c2c2e" },
+  { ad: "gri", baslik: "Gri", not: "Yumuşak koyu", zemin: "#1e1f22", panel: "#2b2d31", cizgi: "#3a3c42" },
+  { ad: "beyaz", baslik: "Beyaz", not: "Açık tema", zemin: "#f5f5f7", panel: "#ffffff", cizgi: "#d8d8dc" },
+  { ad: "cam", baslik: "Cam", not: "Liquid glass", zemin: "linear-gradient(135deg,#3a2f12,#1b1a4a 55%,#3a1450)", panel: "rgba(255,255,255,.14)", cizgi: "rgba(255,255,255,.3)" },
+];
+const VURGULAR = [["Sarı", "#FFDC01"], ["Mavi", "#0A84FF"], ["Turkuaz", "#64D2FF"], ["Yeşil", "#30D158"], ["Turuncu", "#FF9F0A"],
+                  ["Kırmızı", "#FF453A"], ["Pembe", "#FF375F"], ["Mor", "#BF5AF2"], ["Lacivert", "#5E5CE6"], ["Beyaz", "#F5F5F7"]];
+function vurguMetinRengi(hex) {   // açık vurguda siyah, koyuda beyaz yazı
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#000";
+  const n = parseInt(m[1], 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return 0.299 * r + 0.587 * g + 0.114 * b > 150 ? "#000" : "#fff";
+}
+function temaUygula() {
+  document.body.dataset.tema = ayar.tema || "siyah";
+  const v = /^#[0-9a-f]{6}$/i.test(ayar.vurgu || "") ? ayar.vurgu : "#FFDC01";
+  document.body.style.setProperty("--sari", v);
+  document.body.style.setProperty("--vurgu-metin", vurguMetinRengi(v));
+  if (window.Chart) {   // grafik yazıları ve ızgarası temaya uysun; açık grafikler yeniden çizilir
+    const s = getComputedStyle(document.body);
+    Chart.defaults.color = s.getPropertyValue("--ikincil").trim() || "#a1a1a6";
+    Chart.defaults.borderColor = s.getPropertyValue("--cizgi").trim() || "rgba(255,255,255,.08)";
+    // açık grafikler yeni renklerle yeniden çizilsin (seri renkleri ve eksen yazıları çizimde belirleniyor)
+    $$(".grafik-kap[data-json]").forEach((k) => { const pre = el("pre"); k.replaceWith(pre); grafikKur(pre, k.dataset.json); });
+    grafikleriTemizle();
+    setTimeout(() => Object.values(Chart.instances).forEach((g) => g.resize()), 60);   // yerleşim oturunca tam genişlik
+  }
+}
+function gorunumCiz() {
+  const tk = $("#temaSecenekleri");
+  tk.innerHTML = "";
+  TEMALAR.forEach((t) => {
+    const b = el("button", "tema-kart" + ((ayar.tema || "siyah") === t.ad ? " secili" : ""));
+    const on = el("div", "tema-onizleme");
+    on.style.background = t.zemin;
+    [[18, 30], [42, 60]].forEach(([ust, gen], i) => {
+      const c = el("i");
+      c.style.cssText = `top:${ust}px;background:${i ? t.panel : t.cizgi};${i ? "" : `width:${gen}%;right:auto;`}`;
+      on.appendChild(c);
+    });
+    const nokta = el("i");
+    nokta.style.cssText = `top:auto;bottom:8px;left:auto;right:10%;width:14px;height:14px;border-radius:50%;background:${ayar.vurgu || "#FFDC01"}`;
+    on.appendChild(nokta);
+    b.append(on, document.createTextNode(t.baslik), el("small", null, t.not));
+    b.onclick = async () => { await ayarla("tema", t.ad); temaUygula(); gorunumCiz(); };
+    tk.appendChild(b);
+  });
+  const vk = $("#vurguSecenekleri");
+  vk.innerHTML = "";
+  VURGULAR.forEach(([ad, renk]) => {
+    const b = el("button", "vurgu-renk" + ((ayar.vurgu || "").toUpperCase() === renk ? " secili" : ""));
+    b.style.background = renk;
+    b.title = ad;
+    b.onclick = async () => { await ayarla("vurgu", renk); temaUygula(); gorunumCiz(); };
+    vk.appendChild(b);
+  });
+  const ozel = el("label", "vurgu-ozel");
+  const girdi = el("input");
+  girdi.type = "color";
+  girdi.value = /^#[0-9a-f]{6}$/i.test(ayar.vurgu || "") ? ayar.vurgu : "#FFDC01";
+  girdi.oninput = () => { document.body.style.setProperty("--sari", girdi.value); document.body.style.setProperty("--vurgu-metin", vurguMetinRengi(girdi.value)); };
+  girdi.onchange = async () => { await ayarla("vurgu", girdi.value.toUpperCase()); temaUygula(); gorunumCiz(); };
+  ozel.append(girdi, document.createTextNode("Özel renk"));
+  vk.appendChild(ozel);
 }
 $$("[data-panel]").forEach((b) => (b.onclick = () => panelAc(b.dataset.panel)));
 $$("[data-sekme]").forEach((b) => (b.onclick = () => panelAc(b.dataset.sekme)));
@@ -1278,6 +1352,7 @@ window.addEventListener("pywebviewready", async () => {
   profilSecenekleriCiz();
   olcekUygula();
   oledUygula();
+  temaUygula();
   yanCiz();
   if (ayar.oled_mod) oledModu(true);
   genelBagla();

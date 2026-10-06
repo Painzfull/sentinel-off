@@ -38,6 +38,8 @@ VARSAYILAN = {
     "oled": True,             # OLED koruması: piksel kaydırma, boşta karartma, parlaklık sınırı
     "koruyucu_dk": 5,         # boşta kaç dakika sonra ekran koruyucu (0 = kapalı)
     "oled_mod": False,        # OLED modu: tam ekran, kenarlar gizli, fare gelince görünür (F11)
+    "tema": "siyah",          # siyah (OLED) | gri | beyaz | cam (liquid glass) — Ayarlar > Görünüm
+    "vurgu": "#FFDC01",       # vurgu rengi (düğmeler, işaretler, grafiklerin ilk serisi)
     "yan_kapali": False,      # sol kenar çubuğu daraltılmış mı
     # bellek
     "uzun_bellek": True,      # sohbetler arası bellek (veri/bellek.json): okunur + bellek_kaydet aracı
