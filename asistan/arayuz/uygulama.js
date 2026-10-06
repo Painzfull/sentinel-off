@@ -502,6 +502,10 @@ $("#modelYonet").onclick = () => { menuleriKapat(); panelAc("modeller"); };
 // ——— model seçici: bu bilgisayara uygunluk (donanımdan hesap) + varsa burada ölçülmüş değerler ———
 const YETENEK_AD = { tools: "araç", thinking: "düşünme", vision: "görsel", audio: "ses" };
 const sayi = (x, b = 1) => Number(x).toLocaleString("tr", { maximumFractionDigits: b });
+function uygunlukYazi(u) {
+  if (!u) return "";
+  return u.etiket + (u.kaynak === "tahmin" ? " (tahmin)" : "");
+}
 function olculenYazi(o) {
   if (!o) return "";
   return `Ölçüldü: ${sayi(o.tok_s)} token/sn · işlemci ${sayi(o.cpu_w, 0)} W` + (o.cpu_c ? `, en çok ${sayi(o.cpu_c, 0)} °C` : "");
@@ -524,7 +528,7 @@ function modelSeciciCiz(modeller) {
     const metin = el("span");
     const yet = (m.yetenek || []).map((y) => YETENEK_AD[y]).filter(Boolean).join(" · ");
     metin.append(el("b", null, m.ad),
-                 el("small", null, `${m.uygunluk?.etiket || ""} · ${sayi(m.boyut_gb)} GB${yet ? " · " + yet : ""}`));
+                 el("small", null, `${uygunlukYazi(m.uygunluk)} · ${sayi(m.boyut_gb)} GB${yet ? " · " + yet : ""}`));
     if (m.olculen) metin.appendChild(el("div", "detay", olculenYazi(m.olculen)));
     b.append(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")), metin);
     b.onclick = async () => {
@@ -704,7 +708,7 @@ function modelPaneliCiz() {
   sonModeller.forEach((m) => {
     const o = el("div", "oge" + (m.ad === ayar.model ? " secili" : ""));
     const b = el("div", "bilgi");
-    b.append(el("b", null, m.ad), el("small", null, `${m.parametre} · ${m.nicemleme} · ${sayi(m.boyut_gb)} GB · ${m.uygunluk?.etiket || ""}`));
+    b.append(el("b", null, m.ad), el("small", null, `${m.parametre} · ${m.nicemleme} · ${sayi(m.boyut_gb)} GB · ${uygunlukYazi(m.uygunluk)}`));
     if (m.olculen) b.appendChild(el("small", "olculen", olculenYazi(m.olculen) + ` · ${m.olculen.tarih}`));
     o.prepend(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")));
     const sec = el("button", "dugme lacivert kucuk", m.ad === ayar.model ? "Kullanılıyor" : "Kullan");
@@ -721,7 +725,7 @@ function modelPaneliCiz() {
   onerilen.forEach((m) => {
     const o = el("div", "oge");
     const b = el("div", "bilgi");
-    b.append(el("b", null, m.ad), el("small", null, `${sayi(m.boyut_gb)} GB · ${m.uygunluk?.etiket || ""}`), el("small", null, m.not));
+    b.append(el("b", null, m.ad), el("small", null, `${sayi(m.boyut_gb)} GB · ${uygunlukYazi(m.uygunluk)}`), el("small", null, m.not));
     o.appendChild(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")));
     const var_ = yukluAdlar.includes(m.ad);
     const d = el("button", var_ ? "dugme hayalet kucuk" : "dugme kucuk", var_ ? "Yüklü ✓" : "İndir");

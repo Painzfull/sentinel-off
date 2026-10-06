@@ -81,30 +81,49 @@ def donanim() -> dict:
             "ram_gib": round(psutil.virtual_memory().total / 2**30, 1)}
 
 
-# Uygunluk hesabı, 6 Ekim ölçümüyle kalibre (DONANIM_ANALIZI.md): RTX 5070 Laptop 8 GB'ta qwen3.5:9b (6,6 GB dosya)
-# 8K bağlamda 5,83 GiB yüklenir, metin katmanlarının tamamı kartta; görsel kodlayıcı (~0,73 GiB) işlemcide.
+# Uygunluk TAHMİNİ (ölçülmemiş modeller için), 6 Ekim ölçümleriyle kalibre (DONANIM_ANALIZI.md, 8 GB kart, 8K bağlam):
+# yüklenen boyut / dosya boyutu: qwen3.5:4b 0,98 · qwen3.5:9b 0,95 · gpt-oss:20b 1,02 · gemma4:12b-qat 1,15 ·
+# gemma4:e4b-qat 0,50 (katman gömmeleri kartta tutulmuyor). Dosya boyutu tek başına iyi bir öngörücü değil; temkinli
+# taraf seçildi (1,15). Modele kalan VRAM ölçümlerde 5,1–5,7 GiB (8,0 − 1,2 diğer − ~1,4 CUDA/hesap tamponu).
+# Ölçülmüş modelde etiket ölçümden gelir (uygunluk_olculen).
 DIGER_VRAM = 1.2      # GiB: Windows ve açık uygulamalar
-CUDA_PAYI = 1.6       # GiB: CUDA bağlamı ve hesap tamponları (8K bağlam)
+CUDA_PAYI = 1.4       # GiB: CUDA bağlamı ve hesap tamponları (8K bağlam)
+
+
+def _ram_yazi(gib: float) -> str:
+    return f"{gib:.1f}".replace(".", ",")
+
+
+def uygunluk_olculen(o: dict) -> dict:
+    """Bu bilgisayarda ölçülmüş GPU payı ve RAM'e taşan boyuttan etiket (görsel kodlayıcı ≤1 GiB RAM'de sayılmaz)."""
+    pay, ram = o.get("gpu_pay") or 0, o.get("ram_gib") or 0
+    if pay >= 99:
+        return {"seviye": "tam", "etiket": "Tamamen ekran kartında", "gpu_pay": pay, "kaynak": "olcum"}
+    if ram <= 1.0:
+        return {"seviye": "tam", "etiket": "Ekran kartında (görsel kodlayıcı RAM'de)", "gpu_pay": pay, "kaynak": "olcum"}
+    seviye = "cogu" if pay >= 80 else "kismen"
+    return {"seviye": seviye, "etiket": f"%{pay} ekran kartında, {_ram_yazi(ram)} GB RAM'de" +
+            (": işlemci çalışır" if seviye == "kismen" else ""), "gpu_pay": pay, "kaynak": "olcum"}
 
 
 def uygunluk(boyut_gb: float, d: dict, gorsel: bool = False) -> dict:
-    """Model bu bilgisayarda nerede çalışır? seviye: tam | cogu | kismen | sigmaz | cpu."""
-    yuklu = boyut_gb * 1e9 / 2**30 * 0.95
+    """Model bu bilgisayarda nerede çalışır (tahmin)? seviye: tam | cogu | kismen | sigmaz | cpu."""
+    yuklu = boyut_gb * 1e9 / 2**30 * 1.15
     metin = yuklu - (min(1.2, yuklu * 0.12) if gorsel else 0)
     if not d.get("vram_gib"):
-        return {"seviye": "cpu", "etiket": "Ekran kartı algılanmadı: işlemcide çalışır", "gpu_pay": 0}
+        return {"seviye": "cpu", "etiket": "Ekran kartı algılanmadı: işlemcide çalışır", "gpu_pay": 0, "kaynak": "tahmin"}
     kalan = max(0.0, d["vram_gib"] - DIGER_VRAM - CUDA_PAYI)
     pay = min(1.0, kalan / metin) if metin else 1.0
     ram_gerek = max(0.0, yuklu - kalan)
     if ram_gerek > d["ram_gib"] - 8:
-        return {"seviye": "sigmaz", "etiket": "Bu bilgisayara sığmaz (RAM yetmez)", "gpu_pay": round(pay * 100)}
-    if pay >= 0.99:
-        return {"seviye": "tam", "etiket": "Tamamen ekran kartında", "gpu_pay": 100}
-    if pay >= 0.8:
-        return {"seviye": "cogu", "etiket": f"%{pay * 100:.0f} ekran kartında", "gpu_pay": round(pay * 100)}
-    ram_yazi = f"{ram_gerek:.1f}".replace(".", ",")
-    return {"seviye": "kismen", "etiket": f"%{pay * 100:.0f} ekran kartında, {ram_yazi} GB RAM'de: işlemci çalışır",
-            "gpu_pay": round(pay * 100)}
+        sonuc = {"seviye": "sigmaz", "etiket": "Bu bilgisayara sığmaz (RAM yetmez)"}
+    elif pay >= 0.99:
+        sonuc = {"seviye": "tam", "etiket": "Tamamen ekran kartında"}
+    elif pay >= 0.8:
+        sonuc = {"seviye": "cogu", "etiket": f"%{pay * 100:.0f} ekran kartında"}
+    else:
+        sonuc = {"seviye": "kismen", "etiket": f"%{pay * 100:.0f} ekran kartında, {_ram_yazi(ram_gerek)} GB RAM'de: işlemci çalışır"}
+    return {**sonuc, "gpu_pay": round(pay * 100), "kaynak": "tahmin"}
 
 
 def olculen(model: str, is_parcacigi: int) -> dict | None:
@@ -123,6 +142,7 @@ def olculen(model: str, is_parcacigi: int) -> dict | None:
             if s.get("katman_yuzde") == "oto" and str(s.get("num_thread")) == str(is_parcacigi) and "hata" not in s:
                 en_iyi = {"tok_s": s["uretim_tok_sn"], "cpu_w": s.get("cpu_paket_w_ort"), "gpu_w": s.get("gpu_w_ort"),
                           "cpu_c": s.get("cpu_c_enb"), "j_token": s.get("joule_token"), "sure_sn": s.get("sure_sn"),
+                          "gpu_pay": s.get("gpu_payi_yuzde"), "ram_gib": s.get("ram_gib"),
                           "tarih": d.get("tarih", "")[:10]}
     return en_iyi
 

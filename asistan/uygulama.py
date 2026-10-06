@@ -93,9 +93,12 @@ class Api:
             if yetenek:   # başarısız /api/show ([]) önbelleğe alınmasın
                 self._yetenek_onbellek[m["ad"]] = yetenek
             m["yetenek"] = [y for y in yetenek if y in ("tools", "thinking", "vision", "audio")]
-            m["uygunluk"] = sistem.uygunluk(m["boyut_gb"], d, "vision" in yetenek)
             m["olculen"] = sistem.olculen(m["ad"], self._ayar["is_parcacigi"])
-        onerilen = [{**o, "uygunluk": sistem.uygunluk(o["boyut_gb"], d, o["gorsel"])} for o in ayarlar.ONERILEN_MODELLER]
+            m["uygunluk"] = (sistem.uygunluk_olculen(m["olculen"]) if m["olculen"] and m["olculen"].get("gpu_pay") is not None
+                             else sistem.uygunluk(m["boyut_gb"], d, "vision" in yetenek))
+        yuklu_uygunluk = {m["ad"]: m["uygunluk"] for m in liste}
+        onerilen = [{**o, "uygunluk": yuklu_uygunluk.get(o["ad"]) or sistem.uygunluk(o["boyut_gb"], d, o["gorsel"])}
+                    for o in ayarlar.ONERILEN_MODELLER]
         return {"modeller": liste, "secili": self._ayar["model"], "donanim": d, "onerilen": onerilen}
 
     def _baglam(self, model: str) -> int:

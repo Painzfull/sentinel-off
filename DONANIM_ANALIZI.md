@@ -48,6 +48,24 @@ Sonuçlar:
   iş parçacıkları.
 - İşlemci sınırı TjMax 105 °C; ölçümlerde en çok 96 °C (varsayılan ayar, kısa süre) görüldü.
 
+**Modeller, 3 dk sürekli, 4 iş parçacığı, num_gpu gönderilmeden (Ollama/llama.cpp yerleştirir), 11:03–11:21:**
+
+| Model | Yüklenen | Ekran kartında | RAM'de | Üretim tok/s | İstem tok/s | İşlemci W | İşlemci °C ort. (en çok) | GPU W | J/token |
+|---|---|---|---|---|---|---|---|---|---|
+| qwen3.5:4b | 3,0 GiB | %100 | – | **88,3** | 371 | 28,9 | 79 (88) | 73,5 | **1,16** |
+| gemma4:e4b-it-qat | 2,86 GiB | %100 | – | **82,9** | 127 | 28,9 | 78 (88) | 68,1 | **1,17** |
+| qwen3.5:9b | 5,83 GiB | %88 (metin %100) | 0,73 (görsel) | 46,8 | 351 | 49,4 | 84 (93) | 65,3 | 2,45 |
+| gemma4:12b-it-qat | 7,71 GiB | %74 | 2,04 | 14,6 | 20 | 51,8 | 79 (98) | 34,9 | 5,95 |
+| gpt-oss:20b | 13,07 GiB | %43 | 7,42 | 23,7 | 62 | 55,7 | 80 (89) | 33,3 | 3,75 |
+| gpt-oss:20b, varsayılan thread | 13,07 GiB | %43 | 7,42 | 33,3 | 146 | 89,6 | 82 (93) | 41,1 | 3,93 · **37. sn'de ısı koruması (90 °C)** |
+
+- Tamamen kartta duran modellerde işlemci 29 W'ta bile ortalama ~78 °C: ortak soğutucuda ısıyı GPU'nun 68–74 W'ı belirliyor.
+- gemma4:e4b istemi Qwen'den ~3 kat yavaş okuyor (127'ye karşı 351–371 tok/s): uzun araç çıktılarında bekleme artar.
+- gemma4:12b bu bilgisayarda verimsiz (tahmin %93 kartta demişti, ölçüm %74): önerilmez.
+- gpt-oss:20b (MoE) RAM'e daha çok taşmasına rağmen gemma4:12b'den 1,6 kat hızlı. Kısmen RAM'deki modelde thread sayısı
+  hız demek (4 → varsayılan: +%40), ama varsayılan sürdürülemez (90 °C'ye 37 sn). Ara değer ölçülmeli.
+- Optimizasyon yolları ve kaynaklar: `LITERATUR_TARAMASI.md` (en önemlisi: `KMP_BLOCKTIME=0`).
+
 Henüz ölçülmedi: varsayılan ayarın 3 dk dengesi, RAM'e taşan modeller (gpt-oss:20b vb.), güç modu (Lenovo
 Sessiz/Dengeli/Performans) etkisi, KV 4 bit. Aşağıdaki tahmin tablosu bu ölçümlerle güncellenecek.
 
