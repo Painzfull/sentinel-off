@@ -127,10 +127,12 @@ def uygunluk(boyut_gb: float, d: dict, gorsel: bool = False) -> dict:
 
 
 def olculen(model: str, is_parcacigi: int) -> dict | None:
-    """Bu bilgisayarda olcum/model_olc.py ile ölçülmüş değerler (en yeni, aynı iş parçacığı ayarı, model ekran kartında)."""
+    """Bu bilgisayarda olcum/model_olc.py ile ölçülmüş değerler (yerleşimi Ollama yapmış, hatasız). Tercih sırası:
+    uygulamanın iş parçacığı ayarıyla aynı > KMP_BLOCKTIME=0 ile ölçülmüş (SENTINEL böyle çalışır) > en yeni."""
     from asistan import ayarlar
     import json
-    en_iyi = None
+    istenen = str(is_parcacigi) if is_parcacigi else "oto"
+    en_iyi, en_iyi_puan = None, None
     for f in sorted((ayarlar.KOK / "olcum" / "sonuclar").glob("*.json")):
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -138,8 +140,13 @@ def olculen(model: str, is_parcacigi: int) -> dict | None:
             continue
         if d.get("model") != model:
             continue
+        kmp = "KMP_BLOCKTIME=0" in d.get("ortam", [])
         for s in d.get("sonuclar", []):
-            if s.get("katman_yuzde") == "oto" and str(s.get("num_thread")) == str(is_parcacigi) and "hata" not in s:
+            if s.get("katman_yuzde") != "oto" or "hata" in s or s.get("isi_korumasi"):
+                continue
+            puan = (str(s.get("num_thread")) == istenen, kmp, s.get("sure_sn", 0) >= 60)
+            if en_iyi_puan is None or puan >= en_iyi_puan:
+                en_iyi_puan = puan
                 en_iyi = {"tok_s": s["uretim_tok_sn"], "cpu_w": s.get("cpu_paket_w_ort"), "gpu_w": s.get("gpu_w_ort"),
                           "cpu_c": s.get("cpu_c_enb"), "j_token": s.get("joule_token"), "sure_sn": s.get("sure_sn"),
                           "gpu_pay": s.get("gpu_payi_yuzde"), "ram_gib": s.get("ram_gib"),

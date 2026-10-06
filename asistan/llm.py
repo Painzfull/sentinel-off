@@ -75,6 +75,10 @@ class Ollama:
         # flash attention + 8 bit KV önbelleği: bağlam belleği yarıya iner, model 8 GB karta daha çok sığar (daha hızlı)
         ortam = {**os.environ, "OLLAMA_MODELS": str(ayarlar.MODELLER), "OLLAMA_HOST": self.adres.split("//")[-1],
                  "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": self.kv}
+        # Ollama'nın Windows CPU motoru OpenMP'li; ggml varsayılanı KMP_BLOCKTIME=200 ms: işçi iş parçacıkları her
+        # token'da GPU'yu beklerken boşa döner (LITERATUR_TARAMASI.md). 6 Ekim A/B ölçümü (qwen3.5:9b, varsayılan
+        # thread): 200 ms → 44,3 tok/s · işlemci 80 W · 43 sn'de 90 °C; 0 → 45,4 tok/s · 37 W · en çok 83 °C.
+        ortam.setdefault("KMP_BLOCKTIME", "0")
         self._surec = subprocess.Popen([str(ayarlar.OLLAMA_EXE), "serve"], env=ortam,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                        creationflags=subprocess.CREATE_NO_WINDOW)

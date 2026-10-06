@@ -33,7 +33,8 @@ Windows ve diğer uygulamalar yaklaşık 0,9-1,6 GB VRAM tutuyor.
 - Çoklu ajan (klasörü tara + dosyaya yaz): 152 sn, doğru.
 - **6 Ekim, güç/ısı ölçümü** (ayrıntı `DONANIM_ANALIZI.md`): Ollama varsayılanında işlemci GPU'yu beklerken 80 W
   çekiyordu (42,8 tok/s). `num_thread=4` ile 42,4 tok/s · 46 W; 3 dk sürekli 46,8 tok/s · 49 W · işlemci ~84 °C
-  dengede. SENTINEL varsayılanı `is_parcacigi = 4` yapıldı.
+  dengede. Kök neden OpenMP boşa dönmesi: `KMP_BLOCKTIME=0` ile varsayılan thread 45,4 tok/s · 37 W (A/B), SENTINEL
+  Ollama'yı bu ayarla başlatır, iş parçacığı sınırı kaldırıldı (`is_parcacigi = 0`).
 
 ## Ölçüm düzeneği (`olcum/`)
 - `model_olc.py`: sürekli üretim + 1 sn örnekleme (tok/s, GPU/CPU güç ve sıcaklık, J/token), ısı koruması

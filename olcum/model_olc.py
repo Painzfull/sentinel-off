@@ -26,7 +26,7 @@ from pathlib import Path
 import psutil
 import requests
 
-from asistan import ayarlar
+from asistan import ayarlar, sensor
 from asistan.llm import Ollama
 
 SONUC = Path(__file__).resolve().parent / "sonuclar"
@@ -89,13 +89,20 @@ SENSOR = SONUC / "sensor.jsonl"   # sensor_kaydedici.ps1 (yönetici + PawnIO) ç
 
 
 def sensor_oku() -> dict:
-    """İşlemci sıcaklığı: LibreHardwareMonitor kaydedicisinin son satırı (3 sn'den eskiyse yok sayılır)."""
+    """İşlemci sıcaklığı: elle başlatılan geçmiş kaydedicisinin (sensor.jsonl) son satırı; yoksa SENTINEL Sensor
+    görevinin son okuması (veri/sensor_son.json, onaysız başlar). 3 sn'den eskiyse yok sayılır."""
+    son = {}
     try:
         with open(SENSOR, "rb") as f:
             f.seek(max(0, f.seek(0, 2) - 8192))
             son = json.loads(f.read().decode("utf-8", "ignore").strip().splitlines()[-1])
     except (OSError, ValueError, IndexError):
-        return {}
+        pass
+    if time.time() - son.get("t", 0) > 3:
+        try:
+            son = json.loads(sensor.SON.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {}
     if time.time() - son.get("t", 0) > 3:
         return {}
     al = {"cpu_c": "Cpu|Temperature|CPU Package", "cpu_c_cekirdek_enb": "Cpu|Temperature|Core Max",
@@ -244,11 +251,21 @@ def main():
     p.add_argument("--sure", type=int, default=40, help="her yapılandırmada sürekli üretim süresi (sn)")
     p.add_argument("--baglam", type=int, default=8192)
     p.add_argument("--kv", choices=["f16", "q8_0", "q4_0"], help="KV önbellek türü (Ollama yeniden başlatılır)")
+    p.add_argument("--ortam", action="append", default=[],
+                   help="Ollama/llama-server ortam değişkeni AD=DEĞER (ör. KMP_BLOCKTIME=0); --kv ile birlikte verilmeli")
     p.add_argument("--cpu-sinir", type=float, default=90, help="ısı koruması: işlemci °C (3 sn üst üste)")
     p.add_argument("--gpu-sinir", type=float, default=85, help="ısı koruması: GPU °C (3 sn üst üste)")
     a = p.parse_args()
-    if not SENSOR.exists() or time.time() - SENSOR.stat().st_mtime > 5:
-        print("UYARI: sensör kaydedici çalışmıyor; işlemci sıcaklığı ve ısı koruması (işlemci) devre dışı", flush=True)
+    import os
+    for ad, _, deger in (x.partition("=") for x in a.ortam):
+        os.environ[ad] = deger   # Ollama.baslat os.environ'u kopyalar; Ollama da llama-server'a geçirir
+    if a.ortam and not a.kv:
+        raise SystemExit("--ortam için Ollama yeniden başlatılmalı: --kv de verin")
+    if sensor.durum() == "kurulu":
+        sensor.baslat()   # SENTINEL Sensor görevi (onaysız)
+        time.sleep(4)
+    if not sensor_oku():
+        print("UYARI: sensör okunmuyor; işlemci sıcaklığı ve ısı koruması (işlemci) devre dışı", flush=True)
 
     ayar = ayarlar.yukle()
     ol = Ollama(ayar["ollama_adresi"], ayar["kv_onbellek"])
@@ -274,7 +291,8 @@ def main():
         print("boşta:", taban, flush=True)
 
         SONUC.mkdir(exist_ok=True)
-        dosya = SONUC / f"{datetime.now():%Y%m%d_%H%M}_{a.model.replace(':', '_').replace('/', '_')}_{ol.kv}.json"
+        ek = "".join("_" + x.replace("=", "") for x in a.ortam)
+        dosya = SONUC / f"{datetime.now():%Y%m%d_%H%M}_{a.model.replace(':', '_').replace('/', '_')}_{ol.kv}{ek}.json"
         sonuclar = []
         for y in a.yap.split(","):
             k, _, t = y.partition(":t")
@@ -292,7 +310,7 @@ def main():
             # her yapılandırmadan sonra kaydet: ölçüm yarıda kesilse de veri kalır
             dosya.write_text(json.dumps({"model": a.model, "tarih": datetime.now().isoformat(timespec="seconds"),
                                          "katman": katman, "baglam": a.baglam, "kv": ol.kv, "sure_sn": a.sure,
-                                         "bosta": taban, "sonuclar": sonuclar, "ornekler": orn.ornekler},
+                                         "ortam": a.ortam, "bosta": taban, "sonuclar": sonuclar, "ornekler": orn.ornekler},
                                         ensure_ascii=False, indent=1), encoding="utf-8")
         orn.dur.set()
         print("kaydedildi:", dosya, flush=True)

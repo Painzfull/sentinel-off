@@ -66,6 +66,24 @@ Sonuçlar:
   hız demek (4 → varsayılan: +%40), ama varsayılan sürdürülemez (90 °C'ye 37 sn). Ara değer ölçülmeli.
 - Optimizasyon yolları ve kaynaklar: `LITERATUR_TARAMASI.md` (en önemlisi: `KMP_BLOCKTIME=0`).
 
+**KMP_BLOCKTIME A/B (qwen3.5:9b, 45 sn, aynı oturum, 11:29–11:38) — kök neden bulundu:**
+Ollama'nın Windows CPU motoru OpenMP'li; ggml varsayılanı `KMP_BLOCKTIME=200` ms işçi iş parçacıklarını her token'da
+GPU'yu beklerken boşa döndürüyor (LITERATUR_TARAMASI.md).
+
+| İş parçacığı | A: varsayılan (200 ms) | B: `KMP_BLOCKTIME=0` |
+|---|---|---|
+| varsayılan | 44,3 tok/s · 80,2 W · %52,5 · 91 °C (43 sn'de ısı koruması) · 2,90 J/tok | **45,4 tok/s · 37,3 W · %13,9 · 83 °C · 2,16 J/tok** |
+| 4 | 44,8 · 47,8 W · 83 °C · 2,32 | 44,1 · 32,1 W · 81 °C · 2,08 |
+| 2 | 41,2 · 35,9 W · 81 °C · 2,29 | 40,4 · 31,9 W · 80 °C · 2,17 |
+
+Karar: SENTINEL Ollama'yı `KMP_BLOCKTIME=0` ile başlatır (doğrulandı: llama-server ortamında var), iş parçacığı sınırı
+kaldırıldı (`is_parcacigi = 0`, Ollama karar verir): en hızlı ve RAM'e taşan modelleri (gpt-oss) yavaşlatmıyor.
+Kalan ~32 W tabanı büyük olasılıkla CUDA eşitleme spin'i (tek çekirdek) + sistem; Ollama'dan değiştirilemiyor.
+
+Sıradaki adaylar (LITERATUR_TARAMASI.md, ek CPU araştırması): Dengeli planın kopyasında EPP 25 → 50/70; gpt-oss:20b'yi
+KMP_BLOCKTIME=0 ile yeniden ölçmek; qwen3.5:4b-mtp; GPU saat sınırı. Bu kasa (Legion 5 15IAX10) için 83–93 °C normal
+aralıkta (TjMax 105 °C; aynı kasada stres testinde 92–94 °C raporlanmış).
+
 Henüz ölçülmedi: varsayılan ayarın 3 dk dengesi, RAM'e taşan modeller (gpt-oss:20b vb.), güç modu (Lenovo
 Sessiz/Dengeli/Performans) etkisi, KV 4 bit. Aşağıdaki tahmin tablosu bu ölçümlerle güncellenecek.
 
