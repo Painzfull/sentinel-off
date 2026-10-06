@@ -261,3 +261,38 @@ def test_bos_cevapta_yeniden_istenir(tmp_path):
     gecmis = [{"role": "user", "content": "klasörde ne var?"}]
     a.calistir(gecmis)
     assert gecmis[-1]["content"] == "Klasör boş." and any(m.get("content") == ajan_mod.BOS_ISTEMI for m in gecmis)
+
+
+def test_onay_kimlikleri_calistirmalar_arasinda_benzersiz(tmp_path):
+    kimlikler = []
+    for _ in range(2):
+        sahte = SahteOllama([Yanit(arac_cagrilari=[AracCagrisi("dosya_yaz", {"yol": "x.txt", "icerik": "a"})]),
+                             Yanit(icerik="Tamam.")])
+        a, _ = _ajan(sahte, tmp_path, onay=lambda aid, ad, ozet: kimlikler.append(aid) or True)
+        a.calistir([{"role": "user", "content": "yaz"}])
+    assert len(kimlikler) == 2 and kimlikler[0] != kimlikler[1]
+
+
+def _torunlu_komut(saniye: int) -> str:
+    """PowerShell -> python: torun süreç boruyu açık tutar (eski subprocess.run burada sonsuza dek bekliyordu)."""
+    import sys
+    return f"& '{sys.executable}' -c 'import time; time.sleep({saniye})'"
+
+
+def test_komut_zaman_asiminda_takilmaz(tmp_path, monkeypatch):
+    import time
+    monkeypatch.setattr(araclar_mod, "KOMUT_ZAMAN_ASIMI", 3)
+    a = araclar_mod.Araclar(str(tmp_path), internet=False, gorsel=False)
+    t0 = time.monotonic()
+    sonuc = a.komut_calistir(_torunlu_komut(60))
+    assert "bitmedi" in sonuc["hata"] and time.monotonic() - t0 < 20
+
+
+def test_durdur_komutu_keser(tmp_path):
+    import time
+    iptal = threading.Event()
+    a = araclar_mod.Araclar(str(tmp_path), internet=False, gorsel=False, iptal=iptal)
+    threading.Timer(2, iptal.set).start()
+    t0 = time.monotonic()
+    sonuc = a.komut_calistir(_torunlu_komut(60))
+    assert sonuc["hata"] == "Kullanıcı durdurdu." and time.monotonic() - t0 < 20

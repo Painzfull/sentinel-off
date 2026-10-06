@@ -228,6 +228,7 @@ class Api:
         finally:
             self._calisiyor = False
             self._onaylar.clear()
+            self._onay_adlari.clear()
             try:
                 sohbetler.kaydet(self._sohbet)
             except OSError:
@@ -251,12 +252,15 @@ class Api:
         return sonuc[0]
 
     def onay_cevap(self, aid: str, kabul: bool, hep: bool = False):
-        if kabul and hep:
-            self._izinli.add(self._onay_adlari.get(aid, ""))
-        if aid in self._onaylar:
-            ev, sonuc = self._onaylar.pop(aid)
-            sonuc[0] = bool(kabul)
-            ev.set()
+        bekleyen = self._onaylar.pop(aid, None)
+        ad = self._onay_adlari.pop(aid, "")
+        if bekleyen is None:
+            return   # bitmiş ya da durdurulmuş turdan kalan düğme: hiçbir şeyi onaylamaz
+        if kabul and hep and ad:
+            self._izinli.add(ad)
+        ev, sonuc = bekleyen
+        sonuc[0] = bool(kabul)
+        ev.set()
 
     # ——— model yönetimi ———
     def model_indir(self, ad: str) -> dict:

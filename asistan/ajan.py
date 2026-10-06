@@ -8,6 +8,7 @@ Bellek: kısa süreli = modele giden sohbet geçmişi (kisa_bellek), uzun sürel
 
 Arayüze her şey olay olarak akar (dinleyici): düşünce/cevap parçaları, araç başladı/bitti, onay isteği, bitti.
 """
+import itertools
 import json
 import platform
 import re
@@ -20,7 +21,8 @@ from asistan import araclar as araclar_mod, ayarlar, bellek
 from asistan.araclar import Gorsel
 from asistan.llm import Durduruldu, Ollama
 
-DONGU_UYARISI = "UYARI: Aynı aracı aynı argümanlarla tekrar çağırdın; sonuç değişmeyecek. Farklı bir yol dene ya da elindekiyle cevap ver."
+_AJAN_SAYACI = itertools.count(1)
+DONGU_UYARISI ="UYARI: Aynı aracı aynı argümanlarla tekrar çağırdın; sonuç değişmeyecek. Farklı bir yol dene ya da elindekiyle cevap ver."
 # "dosyayı yazacağım" deyip aracı çağırmadan bitirme (küçük modellerde sık): gelecek zaman + araç çağrısı yok
 NIYET = re.compile(r"(acağım|eceğim|acağız|eceğiz|yapıyorum|başlıyorum)\b", re.I)
 NIYET_ISTEMI = "Söylediğin işlemi yapmadın, yalnızca yapacağını yazdın. Gereken aracı ŞİMDİ çağır; iş bitince sonucu yaz."
@@ -136,9 +138,10 @@ class Ajan:
                  rol_istemi: str = "", arac_filtresi: set[str] | None = None, onek: str = "a"):
         """rol_istemi / arac_filtresi: çoklu ajandaki roller (aynı döngü, farklı talimat ve araç takımı)."""
         self.ollama, self.ayar, self.olay, self.onay_iste, self.iptal = ollama, ayar, dinleyici, onay_iste, iptal
-        self.rol_istemi, self.onek = rol_istemi, onek
+        # araç/onay kimlikleri uygulama boyunca benzersiz: durdurulan turdaki eski "Onayla" yeni turu onaylayamaz
+        self.rol_istemi, self.onek = rol_istemi, f"{onek}{next(_AJAN_SAYACI)}_"
         self.araclar_acik = bool(ayar["araclar"])
-        liste = (araclar_mod.Araclar(ayar["calisma_klasoru"], ayar["internet"], gorsel, ayar.get("_ekli")).liste()
+        liste = (araclar_mod.Araclar(ayar["calisma_klasoru"], ayar["internet"], gorsel, ayar.get("_ekli"), iptal).liste()
                  if self.araclar_acik else [])
         if not ayar.get("uzun_bellek", True):
             liste = [a for a in liste if not a.ad.startswith("bellek_")]

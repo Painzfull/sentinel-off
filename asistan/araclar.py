@@ -13,12 +13,15 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 import urllib.parse
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Callable
 
+import psutil
 import requests
 
 from asistan import ayarlar, bellek
@@ -58,6 +61,55 @@ def _sema(zorunlu: list[str], **ozellikler) -> dict:
 
 def _kisalt(metin: str, sinir: int = CIKTI_SINIRI) -> str:
     return metin if len(metin) <= sinir else metin[:sinir] + f"\n…[kısaltıldı; toplam {len(metin)} karakter]"
+
+
+def _agaci_oldur(pid: int):
+    try:
+        ana = psutil.Process(pid)
+        surecler = ana.children(recursive=True) + [ana]
+    except psutil.Error:
+        return
+    for s in surecler:
+        try:
+            s.kill()
+        except psutil.Error:
+            pass
+    psutil.wait_procs(surecler, timeout=3)
+
+
+def _surec_calistir(komut: list[str], cwd: Path, zaman_asimi: int,
+                    iptal: threading.Event | None) -> tuple[int | None, str, str, str | None]:
+    """(çıkış kodu, stdout, stderr, kesilme nedeni: None | "zaman" | "iptal").
+    subprocess.run kullanılmaz: Windows'ta boruyu açık tutan torun süreç (ör. python -m http.server) zaman
+    aşımından sonra da okumayı sonsuza dek bekletir. Burada süreç ağacı öldürülür, okuma en çok 3 sn beklenir."""
+    p = subprocess.Popen(komut, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
+    cikti: dict[str, list[str]] = {"out": [], "err": []}
+
+    def oku(akim, parcalar: list[str]):
+        for satir in akim:
+            parcalar.append(satir)
+
+    okuyucular = [threading.Thread(target=oku, args=(p.stdout, cikti["out"]), daemon=True),
+                  threading.Thread(target=oku, args=(p.stderr, cikti["err"]), daemon=True)]
+    for o in okuyucular:
+        o.start()
+    bitis, neden = time.monotonic() + zaman_asimi, None
+    while p.poll() is None:
+        if iptal is not None and iptal.is_set():
+            neden = "iptal"
+        elif time.monotonic() > bitis:
+            neden = "zaman"
+        if neden:
+            _agaci_oldur(p.pid)
+            break
+        try:
+            p.wait(0.2)
+        except subprocess.TimeoutExpired:
+            pass
+    for o in okuyucular:
+        o.join(3)   # arka planda kalan torun süreç boruyu tutuyorsa eldeki çıktıyla dön
+    return p.poll(), "".join(list(cikti["out"])), "".join(list(cikti["err"])), neden
 
 
 # ——— internet ———
@@ -133,9 +185,10 @@ PDF_BOLUM = 6000   # PDF'den bir okumada dönen karakter
 class Araclar:
     """Çalışma klasörüne bağlı araçları üretir. Göreli yollar çalışma klasörüne göre çözülür."""
 
-    def __init__(self, calisma_klasoru: str, internet: bool, gorsel: bool, ekli: set[str] | None = None):
+    def __init__(self, calisma_klasoru: str, internet: bool, gorsel: bool, ekli: set[str] | None = None,
+                 iptal: threading.Event | None = None):
         self.kok = Path(calisma_klasoru).expanduser().resolve() if calisma_klasoru else Path.home()
-        self.internet, self.gorsel = internet, gorsel
+        self.internet, self.gorsel, self.iptal = internet, gorsel, iptal
         self.ekli = {str(Path(p).resolve()).lower() for p in (ekli or set())}   # kullanıcının eklediği dosyalar: onaysız okunur
 
     def _yol(self, yol: str) -> Path:
@@ -271,16 +324,18 @@ class Araclar:
             f.write(on_ek + kod)
             betik = f.name
         try:
-            r = subprocess.run([py, "-X", "utf8", betik], cwd=self.kok, capture_output=True, timeout=PYTHON_ZAMAN_ASIMI,
-                               encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return {"hata": f"Kod {PYTHON_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu."}
+            kod_, out, err, neden = _surec_calistir([py, "-X", "utf8", betik], self.kok, PYTHON_ZAMAN_ASIMI, self.iptal)
         finally:
             Path(betik).unlink(missing_ok=True)
+        if neden == "iptal":
+            return {"hata": "Kullanıcı durdurdu."}
+        if neden == "zaman":
+            return {"hata": f"Kod {PYTHON_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu.",
+                    "cikti": _kisalt(out.strip()[-3000:], 3000)}
         yeni = sorted({x.name for x in self.kok.iterdir()} - once) if self.kok.is_dir() else []
-        cevap = {"cikis_kodu": r.returncode, "cikti": _kisalt((r.stdout or "").strip() or "(çıktı yok)", 5000)}
-        if r.stderr.strip():
-            cevap["hata_cikti"] = _kisalt(r.stderr.strip()[-3000:], 3000)
+        cevap = {"cikis_kodu": kod_, "cikti": _kisalt(out.strip() or "(çıktı yok)", 5000)}
+        if err.strip():
+            cevap["hata_cikti"] = _kisalt(err.strip()[-3000:], 3000)
         if yeni:
             cevap["olusan_dosyalar"] = yeni
         return cevap
@@ -307,14 +362,15 @@ class Araclar:
 
     def komut_calistir(self, komut: str) -> dict:
         on_ek = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ProgressPreference='SilentlyContinue'; "
-        try:
-            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", on_ek + komut],
-                               cwd=self.kok, capture_output=True, timeout=KOMUT_ZAMAN_ASIMI,
-                               encoding="utf-8", errors="replace", creationflags=subprocess.CREATE_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            return {"hata": f"Komut {KOMUT_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu."}
-        cikti = (r.stdout or "") + (("\n[hata çıktısı]\n" + r.stderr) if r.stderr.strip() else "")
-        return {"cikis_kodu": r.returncode, "cikti": _kisalt(cikti.strip() or "(çıktı yok)")}
+        kod, out, err, neden = _surec_calistir(["powershell", "-NoProfile", "-NonInteractive", "-Command", on_ek + komut],
+                                               self.kok, KOMUT_ZAMAN_ASIMI, self.iptal)
+        if neden == "iptal":
+            return {"hata": "Kullanıcı durdurdu."}
+        cikti = out + (("\n[hata çıktısı]\n" + err) if err.strip() else "")
+        if neden == "zaman":
+            return {"hata": f"Komut {KOMUT_ZAMAN_ASIMI} saniyede bitmedi ve durduruldu.",
+                    "cikti": _kisalt(cikti.strip()[-3000:], 3000)}
+        return {"cikis_kodu": kod, "cikti": _kisalt(cikti.strip() or "(çıktı yok)")}
 
     def ac(self, hedef: str) -> dict:
         if hedef.startswith(("http://", "https://")):

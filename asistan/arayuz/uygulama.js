@@ -316,6 +316,8 @@ async function gonder() {
 function calismaBitti() {
   calisiyor = false;
   asama = null;
+  // durdurulan/biten turda cevapsız kalan onaylar: düğmeler kalırsa sonraki turu onaylıyormuş gibi görünür
+  $$(".onay").forEach((o) => { o.closest(".kart")?.classList.remove("onay-bekliyor"); o.remove(); });
   if (disTur) { tur = disTur; disTur = null; }
   tur = null;
   gonderBtn.classList.remove("durdur"); gonderBtn.title = "Gönder (Enter)";
@@ -346,7 +348,11 @@ function sohbetleriCiz(liste) {
 const bosSablon = $("#bos").cloneNode(true);
 function gecis(is) {
   akis.classList.add("cikis");
-  return new Promise((bitti) => setTimeout(() => { is(); requestAnimationFrame(() => akis.classList.remove("cikis")); bitti(); }, 170));
+  return new Promise((bitti) => setTimeout(() => {
+    try { is(); }
+    catch (e) { console.error(e); }   // çizim hatası akışı görünmez (opacity 0) bırakmasın
+    finally { requestAnimationFrame(() => akis.classList.remove("cikis")); bitti(); }
+  }, 170));
 }
 function temizle() { return gecis(temizleHemen); }
 function temizleHemen() {
@@ -384,8 +390,10 @@ function sohbetiCiz(s) {
       if (m._coklu) { m._coklu.forEach((r, i) => seritAc(i + 1, r.rol, r.ad, r.gorev, r.rapor)); continue; }
       if (m.content) icerikEkle(m.content);
       parcalariKapat();
-      (m.tool_calls || []).forEach((c) => {
-        tur.bekleyenKartlar.push(kartOlustur("g" + Math.random().toString(36).slice(2), c.function.name, c.function.arguments));
+      if (!m.tool_calls?.length) continue;
+      const t = turAc();   // içeriksiz, yalnız tool_calls olan mesajda tur henüz açılmamış olabilir
+      m.tool_calls.forEach((c) => {
+        t.bekleyenKartlar.push(kartOlustur("g" + Math.random().toString(36).slice(2), c.function.name, c.function.arguments));
       });
     } else if (m.role === "tool") {
       const k = tur?.bekleyenKartlar.shift();
