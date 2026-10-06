@@ -1,6 +1,6 @@
 # SENTINEL Off: durum ve sıradaki işler
 
-Son güncelleme: 6 Ekim 2026, 10:45 · https://github.com/Painzfull/sentinel-off (private)
+Son güncelleme: 6 Ekim 2026, 14:05 · https://github.com/Painzfull/sentinel-off (private)
 
 ## Hedef
 Gündelik işlerde güvenilir, tamamen yerel bir asistan: kodlama, literatür taraması, PDF ve çıktı yorumlama,
@@ -51,22 +51,27 @@ Windows ve diğer uygulamalar yaklaşık 0,9-1,6 GB VRAM tutuyor.
 - JavaScript'li sayfa okuma (Edge) 13-35 sn sürüyor; yalnız düz okuma boş dönerse devreye giriyor.
 - Ekran görüntüsü aracı onay sormuyor (onay eklenmesi önerildi, karar bekliyor).
 
+## 6 Ekim'de eklenenler (exe 14:02)
+Model seçici (yazı kutusunun altında, donanıma/ölçüme göre uygunluk) · işlemci sıcaklığı/gücü (LHM + PawnIO,
+"SENTINEL Sensor" görevi) · KMP_BLOCKTIME=0 (işlemci 80 → 37 W) · grafikler (grafik_ciz, doviz_gecmis, python
+grafik(), fareyle değer, çift eksen, özet satırı, zoom düzeltmesi, örnek veri damgası) · Ajan modu kendi karar verir
+(selamda plan yok) · çalışırken mesaj gönderme · görsel/dosya ekleme (📎, sürükle-bırak, Ctrl+V) · tema
+(siyah/gri/beyaz/cam) + vurgu rengi (kalıcı). Kullanıcı birkaç gün kullanıp geri bildirim verecek.
+
 ## Sıradaki işler
-1. **Model seçici yazı kutusuna** (üst çubuktan kaldır) + donanıma göre etiket: VRAM/RAM okunur;
-   "tamamen ekran kartında / kısmen RAM'de / önerilmez". Başkalarının bilgisayarında da doğru öneri.
+1. **Tema motoru ve geniş tema kataloğu (kullanıcı isteği):** IDE temaları (One Dark, Dracula, Tokyo Night,
+   Catppuccin, Nord, Solarized, Gruvbox, Rosé Pine, GitHub, Ayu, Kanagawa, Synthwave…), tasarım ilkeleri (Liquid Glass,
+   Fluent Mica/Acrylic, Material You, Neumorphism, Neo-brutalism, retro CRT, cyberpunk, yüksek kontrast, sepya),
+   "Sarı-Lacivert". Tam özelleştirme: vurgu, köşe yarıçapı, yazı tipi/boyutu, yoğunluk, cam bulanıklık/saydamlık/
+   kenar ışığı/kırılma, arka plan (hazır/düz/görsel), animasyon, saydamlığı azalt, sıfırla. Araştırma notları:
+   `TEMA_ARASTIRMASI.md` (iki ajan raporu: Liquid Glass + IDE/tasarım sistemleri kataloğu).
 2. **Isı koruması:** GPU 85°C'yi geçerse adımlar arasında bekle, bildir.
-3. **📎 dosya ekleme düğmesi:** arka uç hazır (`ayar["_ekli"]`, `Araclar.ekli`), arayüz yok.
-4. **Değerlendirme seti:** kur/altın, literatür, PDF, kod, çıktı yorumlama × Sohbet/Ajan/Çoklu;
-   başarı, süre, sıcaklık kaydı; görevler arasında soğuma molası.
-5. **Model karşılaştırması:**
-   | Model | Boyut | Bu bilgisayarda |
-   |---|---|---|
-   | qwen3.5:9b (kurulu) | 6,6 GB | çoğu ekran kartında |
-   | gemma4:e4b | 6,6 GB | çoğu ekran kartında |
-   | qwen3.5:4b | 3,3 GB | tamamen ekran kartında (zayıf bilgisayarlar için) |
-   | gpt-oss:20b | 13,8 GB | yarısı RAM'de, yavaş/ısıtır; indirme yarıda (~3 GB indi) |
-6. Aşağıdaki kod incelemesi bulgularını düzelt (YÜKSEK olanlar 6 Ekim'de düzeltildi; sırada orta/düşük).
-7. Ertelenenler: ekran bağlamı düğmesi, VS Code eklentisi (açık dosya + seçim + hatalar), daha küçük nicemleme.
+3. **Değerlendirme seti (kalite):** kur/altın, literatür, PDF, kod, grafik × modeller; doğruluk, süre, enerji.
+   Bugünkü gözlem: gpt-oss:20b araç seçiminde şaşırıp veri uydurabiliyor; qwen3.5:9b daha yavaş ama tutarlı.
+4. **Ölçülecekler (LITERATUR_TARAMASI.md):** gpt-oss:20b KMP_BLOCKTIME=0 ile; qwen3.5:4b-mtp; EPP (Dengeli kopyası);
+   GPU saat sınırı; pil ve priz karşılaştırması (kullanıcı: pilde serin ve sorunsuz).
+5. Kod incelemesi orta/düşük bulguları (aşağıda; 8. madde 6 Ekim'de düzeltildi).
+6. Ertelenenler: ekran bağlamı düğmesi, VS Code eklentisi (açık dosya + seçim + hatalar), NPU (OpenVINO).
 
 ## Kod incelemesi bulguları (5 Ekim)
 Yalnız okuyarak yapılan inceleme; satır numaraları o anki koda göre.
