@@ -31,9 +31,6 @@
       <button class="ikon" id="yanAc" title="Kenar çubuğunu gizle/göster (Ctrl+B)">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg>
       </button>
-      <div class="model-kap">
-        <select id="modelSecici" title="Model"></select>
-      </div>
     </div>
     <div class="ust-sag">
       <button class="klasor" id="klasorSec" title="Dosya araçlarının çalışacağı klasör"><i>▤</i><span id="klasorAdi">Klasör seç</span></button>
@@ -68,6 +65,14 @@
         <textarea id="mesaj" rows="1" placeholder="SENTINEL'e bir şey sor ya da bir iş ver…"></textarea>
         <div class="giris-alt">
           <div class="arac-cubugu">
+            <div class="acilir-kap">
+              <button class="secici" data-acilir="modelMenu" id="modelDugme" title="Model"><span class="isaret uygun" id="modelIsaret"></span><span id="modelYazi">Model</span><svg class="ok" viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+              <div class="acilir genis model-menu" id="modelMenu">
+                <div class="acilir-baslik" id="modelBaslik">Model</div>
+                <div id="modelSecenekleri"></div>
+                <button class="secenek klasor-secenek" id="modelYonet"><span class="arac-simge">⚙</span><span><b>Model indir ve yönet</b><small>Önerilen modeller, bu bilgisayara uygunlukları</small></span></button>
+              </div>
+            </div>
             <div class="acilir-kap">
               <button class="secici" data-acilir="modMenu" title="Çalışma biçimi"><span class="isaret" id="modIsaret"></span><span id="modYazi">Sohbet</span><svg class="ok" viewBox="0 0 12 12" width="10" height="10"><path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
               <div class="acilir" id="modMenu">
@@ -152,7 +157,7 @@
     <div class="sekme" id="s-modeller">
       <h3>Yüklü</h3>
       <div id="yukluModeller" class="liste"></div>
-      <h3>Önerilen · RTX 5070 8 GB + 32 GB RAM</h3>
+      <h3 id="onerilenBaslik">Önerilen</h3>
       <div id="onerilenModeller" class="liste"></div>
       <h3>Başka model</h3>
       <div class="satir">

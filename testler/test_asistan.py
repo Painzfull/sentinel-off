@@ -281,6 +281,18 @@ def test_is_parcacigi_yalniz_ekran_kartinda_sinirlanir():
     assert "num_thread" not in _secenekler(8192, "otomatik", 0)   # 0 = Ollama karar verir
 
 
+def test_uygunluk_donanima_gore():
+    from asistan.sistem import uygunluk
+    bu = {"vram_gib": 8.0, "ram_gib": 31.4}     # RTX 5070 Laptop + 32 GB (6 Ekim ölçümüyle kalibre)
+    assert uygunluk(6.6, bu, gorsel=True)["seviye"] == "tam"      # qwen3.5:9b: ölçümde metin katmanları tamamen kartta
+    assert uygunluk(7.2, bu, gorsel=True)["seviye"] == "cogu"
+    assert uygunluk(13.8, bu)["seviye"] == "kismen"
+    assert uygunluk(60, bu)["seviye"] == "sigmaz"
+    assert uygunluk(6.6, {"vram_gib": 12.0, "ram_gib": 16})["seviye"] == "tam"
+    assert uygunluk(6.6, {"vram_gib": 6.0, "ram_gib": 16}, gorsel=True)["seviye"] == "kismen"
+    assert uygunluk(3.3, {"vram_gib": None, "ram_gib": 16})["seviye"] == "cpu"
+
+
 def _torunlu_komut(saniye: int) -> str:
     """PowerShell -> python: torun süreç boruyu açık tutar (eski subprocess.run burada sonsuza dek bekliyordu)."""
     import sys

@@ -67,13 +67,14 @@ def profil(ayar: dict) -> dict:
     return PROFILLER.get(ayar.get("profil"), PROFILLER["orta"])
 
 
-# 8 GB VRAM + 32 GB RAM için seçilmiş, tamamı yerelde çalışan modeller (Ollama etiketleri, Ekim 2026).
+# Tamamı yerelde çalışan, araç destekli önerilen modeller (Ollama etiketleri, 6 Ekim 2026; boyut: ollama.com).
+# Bu bilgisayara sığıp sığmadığı açılışta donanımdan hesaplanır (sistem.uygunluk); seçimin gerekçesi DONANIM_ANALIZI.md.
 ONERILEN_MODELLER = [
-    # boyutlar Ollama kayıt defterinden (5 Ekim 2026); 8 GB kartta Windows + diğer uygulamalar ~0,9 GB tutar
-    {"ad": "qwen3.5:9b", "not": "Varsayılan. Çoğu ekran kartında, hızlı; araç + düşünme + görsel", "boyut": "6,6 GB"},
-    {"ad": "gemma4:e4b", "not": "Google Gemma 4; çoğu ekran kartında, hızlı; araç + görsel", "boyut": "6,6 GB"},
-    {"ad": "qwen3.5:4b", "not": "Hafif, tamamen ekran kartında, çok hızlı; basit işler ve zayıf bilgisayarlar", "boyut": "3,3 GB"},
-    {"ad": "gpt-oss:20b", "not": "Güçlü akıl yürütme ama yarısı RAM'de: yavaş, dizüstünü ısıtır; yalnız zor işler", "boyut": "13,8 GB"},
+    {"ad": "qwen3.5:9b", "boyut_gb": 6.6, "gorsel": True, "not": "Varsayılan. Araç + düşünme + görsel"},
+    {"ad": "gemma4:e4b-it-qat", "boyut_gb": 6.1, "gorsel": True, "not": "Google Gemma 4 (QAT). Araç + düşünme + görsel + ses"},
+    {"ad": "gemma4:12b-it-qat", "boyut_gb": 7.2, "gorsel": True, "not": "Gemma 4 12B (QAT). Daha güçlü; kartın sınırında"},
+    {"ad": "qwen3.5:4b", "boyut_gb": 3.3, "gorsel": True, "not": "Hafif ve çok hızlı; basit işler, zayıf bilgisayarlar"},
+    {"ad": "gpt-oss:20b", "boyut_gb": 13.8, "gorsel": False, "not": "MoE (3,6B aktif), güçlü akıl yürütme; görsel yok"},
 ]
 
 

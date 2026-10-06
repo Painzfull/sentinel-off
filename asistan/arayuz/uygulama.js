@@ -14,6 +14,7 @@ let ayar = {};
 let onerilen = [];
 let yukluAdlar = [];
 let sonModeller = [];
+let sonDonanim = null;
 let calisiyor = false;
 let aktifSohbet = null;
 let sonHiz = null;
@@ -496,18 +497,44 @@ $$("#modMenu [data-mod]").forEach((b) => (b.onclick = async () => { await ayarla
 async function klasorSec() { menuleriKapat(); await api.klasor_sec(); ayar = (await api.baslangic()).ayar; ustCiz(); }
 $("#klasorSec").onclick = klasorSec;
 $("#klasorSec2").onclick = klasorSec;
-$("#modelSecici").onchange = async (e) => { await ayarla("model", e.target.value); modelPaneliCiz(); bosBilgisi(); };
+$("#modelYonet").onclick = () => { menuleriKapat(); panelAc("modeller"); };
 
+// ——— model seçici: bu bilgisayara uygunluk (donanımdan hesap) + varsa burada ölçülmüş değerler ———
+const YETENEK_AD = { tools: "araç", thinking: "düşünme", vision: "görsel", audio: "ses" };
+const sayi = (x, b = 1) => Number(x).toLocaleString("tr", { maximumFractionDigits: b });
+function olculenYazi(o) {
+  if (!o) return "";
+  return `Ölçüldü: ${sayi(o.tok_s)} token/sn · işlemci ${sayi(o.cpu_w, 0)} W` + (o.cpu_c ? `, en çok ${sayi(o.cpu_c, 0)} °C` : "");
+}
+function donanimYazi(d) {
+  if (!d) return "";
+  return d.vram_gib ? `${d.gpu || "Ekran kartı"} ${sayi(d.vram_gib)} GB + ${sayi(d.ram_gib, 0)} GB RAM` : `Ekran kartı yok · ${sayi(d.ram_gib, 0)} GB RAM`;
+}
 function modelSeciciCiz(modeller) {
-  const s = $("#modelSecici");
-  s.innerHTML = "";
-  if (!modeller.length) { s.appendChild(el("option", null, "Model yok")); s.disabled = true; return; }
-  s.disabled = false;
+  const kap = $("#modelSecenekleri");
+  kap.innerHTML = "";
+  $("#modelBaslik").textContent = sonDonanim ? `Model · ${donanimYazi(sonDonanim)}` : "Model";
+  const secili = modeller.find((m) => m.ad === ayar.model);
+  $("#modelYazi").textContent = secili ? secili.ad : modeller.length ? "Model seç" : "Model yok";
+  $("#modelIsaret").className = "isaret uygun u-" + (secili?.uygunluk?.seviye || "");
+  $("#modelDugme").title = secili ? `${secili.ad} · ${secili.uygunluk?.etiket || ""}` : "Model";
+  if (!modeller.length) { kap.appendChild(el("div", "aciklama", "Yüklü model yok. Aşağıdan indir.")); return; }
   modeller.forEach((m) => {
-    const o = el("option", null, m.ad);
-    o.value = m.ad;
-    if (m.ad === ayar.model) o.selected = true;
-    s.appendChild(o);
+    const b = el("button", "secenek" + (m.ad === ayar.model ? " secili" : ""));
+    const metin = el("span");
+    const yet = (m.yetenek || []).map((y) => YETENEK_AD[y]).filter(Boolean).join(" · ");
+    metin.append(el("b", null, m.ad),
+                 el("small", null, `${m.uygunluk?.etiket || ""} · ${sayi(m.boyut_gb)} GB${yet ? " · " + yet : ""}`));
+    if (m.olculen) metin.appendChild(el("div", "detay", olculenYazi(m.olculen)));
+    b.append(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")), metin);
+    b.onclick = async () => {
+      if (m.uygunluk?.seviye === "kismen" &&
+          !confirm(`${m.ad}: ${m.uygunluk.etiket}.\nModelin bir kısmı RAM'de çalışır; işlemci daha çok ısınır.\n\nYine de seçilsin mi?`)) return;
+      await ayarla("model", m.ad);
+      modelSeciciCiz(sonModeller); modelPaneliCiz(); bosBilgisi();
+      setTimeout(menuleriKapat, 180);
+    };
+    kap.appendChild(b);
   });
 }
 function bosBilgisi() {
@@ -648,6 +675,8 @@ async function modelleriYenile() {
   const r = await api.modeller();
   if (r.hata) { durumYaz(false, r.hata); return; }
   sonModeller = r.modeller;
+  sonDonanim = r.donanim || sonDonanim;
+  if (r.onerilen) onerilen = r.onerilen;
   yukluAdlar = r.modeller.map((m) => m.ad);
   ayar.model = r.secili;
   modelSeciciCiz(r.modeller);
@@ -661,7 +690,9 @@ function modelPaneliCiz() {
   sonModeller.forEach((m) => {
     const o = el("div", "oge" + (m.ad === ayar.model ? " secili" : ""));
     const b = el("div", "bilgi");
-    b.append(el("b", null, m.ad), el("small", null, `${m.parametre} · ${m.nicemleme} · ${m.boyut_gb} GB`));
+    b.append(el("b", null, m.ad), el("small", null, `${m.parametre} · ${m.nicemleme} · ${sayi(m.boyut_gb)} GB · ${m.uygunluk?.etiket || ""}`));
+    if (m.olculen) b.appendChild(el("small", "olculen", olculenYazi(m.olculen) + ` · ${m.olculen.tarih}`));
+    o.prepend(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")));
     const sec = el("button", "dugme lacivert kucuk", m.ad === ayar.model ? "Kullanılıyor" : "Kullan");
     sec.disabled = m.ad === ayar.model;
     sec.onclick = async () => { await ayarla("model", m.ad); modelleriYenile(); };
@@ -672,10 +703,12 @@ function modelPaneliCiz() {
   });
   const on = $("#onerilenModeller");
   on.innerHTML = "";
+  $("#onerilenBaslik").textContent = sonDonanim ? `Önerilen · bu bilgisayar: ${donanimYazi(sonDonanim)}` : "Önerilen";
   onerilen.forEach((m) => {
     const o = el("div", "oge");
     const b = el("div", "bilgi");
-    b.append(el("b", null, m.ad), el("small", null, `${m.boyut} · ${m.not}`));
+    b.append(el("b", null, m.ad), el("small", null, `${sayi(m.boyut_gb)} GB · ${m.uygunluk?.etiket || ""}`), el("small", null, m.not));
+    o.appendChild(el("span", "isaret uygun u-" + (m.uygunluk?.seviye || "")));
     const var_ = yukluAdlar.includes(m.ad);
     const d = el("button", var_ ? "dugme hayalet kucuk" : "dugme kucuk", var_ ? "Yüklü ✓" : "İndir");
     d.disabled = var_ || indiriliyor;
@@ -920,6 +953,8 @@ window.addEventListener("pywebviewready", async () => {
   if (r.hata) { durumYaz(false, r.hata); return; }
   durumYaz(true, "Yerel · çevrimdışı çalışabilir");
   sonModeller = r.modeller; yukluAdlar = r.modeller.map((m) => m.ad); ayar.model = r.secili;
+  sonDonanim = r.donanim || null;
+  if (r.onerilen) onerilen = r.onerilen;
   modelSeciciCiz(r.modeller);
   bosBilgisi();
   requestAnimationFrame(ustCiz);

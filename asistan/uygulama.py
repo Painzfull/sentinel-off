@@ -84,7 +84,17 @@ class Api:
         if adlar and self._ayar["model"] not in adlar:
             onerilen = [o["ad"] for o in ayarlar.ONERILEN_MODELLER]
             self.ayar_degistir("model", next((a for a in onerilen if a in adlar), adlar[0]))
-        return {"modeller": liste, "secili": self._ayar["model"]}
+        # bu bilgisayara uygunluk (donanımdan hesap) + varsa bu bilgisayarda ölçülmüş değerler
+        d = sistem.donanim()
+        for m in liste:
+            yetenek = self._yetenek_onbellek.get(m["ad"]) or self._ollama.yetenekler(m["ad"])
+            if yetenek:   # başarısız /api/show ([]) önbelleğe alınmasın
+                self._yetenek_onbellek[m["ad"]] = yetenek
+            m["yetenek"] = [y for y in yetenek if y in ("tools", "thinking", "vision", "audio")]
+            m["uygunluk"] = sistem.uygunluk(m["boyut_gb"], d, "vision" in yetenek)
+            m["olculen"] = sistem.olculen(m["ad"], self._ayar["is_parcacigi"])
+        onerilen = [{**o, "uygunluk": sistem.uygunluk(o["boyut_gb"], d, o["gorsel"])} for o in ayarlar.ONERILEN_MODELLER]
+        return {"modeller": liste, "secili": self._ayar["model"], "donanim": d, "onerilen": onerilen}
 
     def _baglam(self, model: str) -> int:
         """Profilin bağlamı; otomatik VRAM uyarlaması daha küçüğünü bulduysa o."""

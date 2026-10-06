@@ -106,13 +106,18 @@ header {
 }
 .ust-sol, .ust-sag { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .ust-sag { flex-wrap: wrap; justify-content: flex-end; }
-.model-kap select {
-  appearance: none; background: transparent; border: 0; font: 650 15px var(--baslik); padding: 6px 26px 6px 8px; border-radius: 10px; outline: none; max-width: 240px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--soluk) 50%), linear-gradient(135deg, var(--soluk) 50%, transparent 50%);
-  background-position: calc(100% - 13px) 55%, calc(100% - 8px) 55%; background-size: 5px 5px; background-repeat: no-repeat;
-}
-.model-kap select:hover { background-color: var(--yuzey); }
-.model-kap select option { background: #1c1c1e; }
+/* model seçici: uygunluk rengi (sistem.uygunluk) */
+.isaret.uygun { background: var(--soluk); }
+.isaret.uygun.u-tam { background: var(--yesil); box-shadow: 0 0 8px rgba(48, 209, 88, .5); }
+.isaret.uygun.u-cogu { background: var(--sari); box-shadow: 0 0 8px rgba(255, 220, 1, .4); }
+.isaret.uygun.u-kismen { background: var(--turuncu); box-shadow: 0 0 8px rgba(255, 159, 10, .45); }
+.isaret.uygun.u-sigmaz { background: var(--kirmizi); }
+#modelYazi { max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--kod); font-size: 12.5px; }
+.acilir.model-menu { width: 420px; }
+.model-menu #modelSecenekleri { max-height: 46vh; overflow-y: auto; }
+.model-menu #modelSecenekleri .secenek b { font-family: var(--kod); font-size: 13.5px; }
+.oge > .isaret.uygun { flex: none; }
+.oge small.olculen { color: var(--ikincil); font-variant-numeric: tabular-nums; }
 .segment { position: relative; display: flex; background: var(--yuzey2); border-radius: 10px; padding: 3px; }
 .segment button { position: relative; z-index: 1; border: 0; background: none; padding: 4px 16px; font-size: 13px; font-weight: 550; color: var(--ikincil); transition: color .25s; }
 .segment button.secili { color: var(--metin); }
